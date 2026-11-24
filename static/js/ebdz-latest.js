@@ -1078,8 +1078,8 @@ function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeries
                 <small id="${prefix}-new-series-status" style="display:block; margin-top:4px; color:var(--color-text-muted);"></small>
             </div>
             <div class="form-actions">
-                <button type="button" class="btn" id="${prefix}-cancel">Annuler</button>
-                <button type="button" class="btn btn-success" id="${prefix}-validate">Valider</button>
+                <button type="button" class="btn match-series-cancel" id="${prefix}-cancel">Annuler</button>
+                <button type="button" class="btn btn-success match-series-validate" id="${prefix}-validate">${svgIcon('check')} Valider</button>
             </div>
         </div>`;
     const input = document.getElementById(`${prefix}-series-search`);
@@ -1193,10 +1193,11 @@ async function openTelegramMatchOverrideModal(filename, currentSeriesId, source 
         const candidates = perLibrary.flat();
 
         modal.innerHTML = `
-            <div class="modal-content" style="max-width: 700px;">
-                <span class="close-modal" onclick="closeTelegramMatchOverrideModal()">×</span>
-                <h2 class="modal-title" style="margin-bottom: 10px;">✏️ Matcher la série</h2>
-                <p class="modal-subtitle">Choisissez la série pour <strong>${escapeHtml(filename)}</strong>.</p>
+            <div class="modal-content match-series-modal">
+                <span class="close-modal" onclick="closeTelegramMatchOverrideModal()" aria-label="Fermer">×</span>
+                <h2 class="modal-title">${svgIcon('link')} Matcher la série</h2>
+                <p class="modal-subtitle">Choisissez la série de ce fichier :</p>
+                <div class="match-series-file">${escapeHtml(filename)}</div>
                 <div id="telegram-match-override-candidates"></div>
             </div>
         `;
@@ -1270,10 +1271,11 @@ async function openNouveautesGroupMatchModal(indices, groupName) {
         const first = events[0];
         const currentSeriesId = (first.type === 'ebdz' ? first.matched_series_id : first.series_id) ?? null;
         modal.innerHTML = `
-            <div class="modal-content" style="max-width:700px;">
-                <span class="close-modal" onclick="closeTelegramMatchOverrideModal()">×</span>
-                <h2 class="modal-title" style="margin-bottom:10px;">✏️ Matcher la série</h2>
-                <p class="modal-subtitle">Choisissez la série pour les <strong>${events.length} albums</strong> du groupe <strong>${escapeHtml(groupName)}</strong>.</p>
+            <div class="modal-content match-series-modal">
+                <span class="close-modal" onclick="closeTelegramMatchOverrideModal()" aria-label="Fermer">×</span>
+                <h2 class="modal-title">${svgIcon('link')} Matcher la série</h2>
+                <p class="modal-subtitle">Choisissez la série des <strong>${events.length} albums</strong> de ce groupe :</p>
+                <div class="match-series-file">${escapeHtml(groupName)}</div>
                 <div id="telegram-match-override-candidates"></div>
             </div>`;
         _renderMatchSeriesPicker('group-match', {
@@ -1336,10 +1338,11 @@ async function openEbdzThreadMatchModal(threadId, threadTitle, currentSeriesId) 
         const perLibrary = await Promise.all((Array.isArray(libs) ? libs : []).map(lib => fetch(`/api/library/${lib.id}/series`).then(r => r.json()).catch(() => [])));
         const candidates = perLibrary.flat();
         modal.innerHTML = `
-            <div class="modal-content" style="max-width:700px;">
-                <span class="close-modal" onclick="closeEbdzThreadMatchModal()">×</span>
-                <h2 class="modal-title" style="margin-bottom:10px;">✏️ Matcher la série</h2>
-                <p class="modal-subtitle">Choisissez la série pour <strong>${escapeHtml(threadTitle)}</strong>.</p>
+            <div class="modal-content match-series-modal">
+                <span class="close-modal" onclick="closeEbdzThreadMatchModal()" aria-label="Fermer">×</span>
+                <h2 class="modal-title">${svgIcon('link')} Matcher la série</h2>
+                <p class="modal-subtitle">Choisissez la série de ce sujet EBDZ :</p>
+                <div class="match-series-file">${escapeHtml(threadTitle)}</div>
                 <div id="ebdz-thread-match-candidates"></div>
             </div>`;
         _renderMatchSeriesPicker('ebdz-match', {
