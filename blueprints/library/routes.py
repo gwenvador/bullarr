@@ -1777,17 +1777,25 @@ def get_owned_volume_signatures(series_ids, conn=None):
             sig['episodes'].add(episode_number)
         elif volume_number is not None:
             sig['volumes'].add(volume_number)
+    # Tomes cochés « contenus » dans le fichier d'un autre tome : possédés aussi.
+    from volume_coverage import contained_volume_numbers
+    contained = contained_volume_numbers(cursor, list(series_ids))
+    for series_id, numbers in contained.items():
+        result[series_id]['volumes'] |= numbers
     # 'complete': every regular album of the catalogue (no intégrale/HS/special) is owned,
     # so an intégrale of this series brings nothing missing.
     cursor.execute(f'''
-        SELECT series_id FROM volumes
+        SELECT series_id, volume_number, COALESCE(filepath, '') != '' FROM volumes
         WHERE series_id IN ({placeholders})
           AND COALESCE(is_integral, 0) = 0 AND COALESCE(is_hs, 0) = 0 AND COALESCE(is_special, 0) = 0
-        GROUP BY series_id
-        HAVING SUM(CASE WHEN filepath IS NULL OR filepath = '' THEN 1 ELSE 0 END) = 0
     ''', list(series_ids))
-    for (series_id,) in cursor.fetchall():
-        result[series_id]['complete'] = True
+    complete = {}
+    for series_id, volume_number, has_file in cursor.fetchall():
+        covered = bool(has_file) or (volume_number is not None and volume_number in contained.get(series_id, ()))
+        complete[series_id] = complete.get(series_id, True) and covered
+    for series_id, is_complete in complete.items():
+        if is_complete:
+            result[series_id]['complete'] = True
     if close_conn:
         conn.close()
     return result
@@ -2612,6 +2620,22 @@ def _with_ownership(volumes):
     déplacement d'un tome) pour marquer ✓ ou griser ceux qui sont déjà en bibliothèque."""
     for volume in volumes:
         volume['is_owned'] = bool((volume.get('filepath') or '').strip()) and volume.get('filesystem_present') != 0
+    # Tome sans fichier coché « contenu » dans le fichier d'un autre tome : contained_in
+    # porte le numéro de ce tome (affiché « Dans le tome N » au lieu de « Non possédé »).
+    from volume_coverage import parse_contained_numbers
+    container_by_number = {}
+    for volume in volumes:
+        if volume['is_owned']:
+            for number in parse_contained_numbers(volume.get('contains_volumes')):
+                container_by_number.setdefault(number, volume.get('volume_number'))
+    for volume in volumes:
+        number = volume.get('volume_number')
+        if (not volume['is_owned'] and number is not None and number in container_by_number
+                and not volume.get('is_integral') and not volume.get('is_hs') and not volume.get('is_episode')):
+            volume['contained_in'] = container_by_number[number]
+            volume['contained_in_label'] = (
+                f"Tome {container_by_number[number]}" if container_by_number[number] is not None else 'un autre fichier'
+            )
     return volumes
 
 
@@ -4466,6 +4490,52 @@ def _rename_single_volume(series_id, volume_id, caller):
         conn4.close()
     except Exception as e:
         print(f"Renommage après {caller} #{volume_id} échoué (non bloquant): {e}")
+
+
+@library_bp.route('/api/volumes/<int:volume_id>/contains', methods=['PUT'])
+def set_volume_contains(volume_id):
+    """Choisit les autres tomes contenus dans le fichier de ce tome (ex. un fichier
+    Tome 1 qui regroupe les tomes 1, 2 et 3). Ces tomes comptent ensuite comme possédés
+    (tomes manquants, complétude, surveillance, Nouveautés). Liste vide = aucun."""
+    data = request.get_json(silent=True) or {}
+    raw_numbers = data.get('numbers')
+    if not isinstance(raw_numbers, list) or len(raw_numbers) > 500:
+        return jsonify({'success': False, 'error': 'Liste de tomes invalide'}), 400
+    try:
+        numbers = sorted({int(n) for n in raw_numbers})
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'Numéro de tome invalide'}), 400
+
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT v.series_id, v.volume_number, v.filepath, s.title
+            FROM volumes v JOIN series s ON s.id = v.series_id
+            WHERE v.id = ?
+        ''', (volume_id,))
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'error': 'Tome introuvable'}), 404
+        series_id, own_number, filepath, series_title = row[0], row[1], row[2], row[3]
+        if not (filepath or '').strip():
+            return jsonify({'success': False, 'error': 'Ce tome n\'a pas de fichier'}), 400
+        numbers = [n for n in numbers if n != own_number]
+        cursor.execute('UPDATE volumes SET contains_volumes = ? WHERE id = ?',
+                       (json.dumps(numbers) if numbers else None, volume_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+    from blueprints.library.scanner import LibraryScanner
+    LibraryScanner().update_series_stats(series_id)
+
+    from blueprints.library.action_history import log_action
+    own_label = f"Tome {own_number}" if own_number is not None else 'Ce fichier'
+    detail = (f"{own_label} contient aussi les tomes {', '.join(str(n) for n in numbers)}"
+              if numbers else f"{own_label} ne contient plus d'autres tomes")
+    log_action('set_volume_contains', series_id, series_title, detail)
+    return jsonify({'success': True, 'numbers': numbers})
 
 
 @library_bp.route('/api/volumes/<int:volume_id>/renumber', methods=['PUT'])

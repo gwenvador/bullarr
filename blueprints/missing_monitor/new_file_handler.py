@@ -303,6 +303,14 @@ def _placeholder_missing_volumes(cursor, series_ids):
     return missing
 
 
+def _drop_contained_volumes(cursor, series_ids, missing_by_series):
+    """Retire les tomes cochés « contenus » dans le fichier d'un autre tome."""
+    from volume_coverage import contained_volume_numbers
+    for series_id, numbers in contained_volume_numbers(cursor, series_ids).items():
+        if series_id in missing_by_series:
+            missing_by_series[series_id] -= numbers
+
+
 def _drop_volumes_covered_by_completion(cursor, series_ids, missing_by_series):
     """Retire des tomes manquants ceux qu'une série complète couvre déjà.
 
@@ -401,6 +409,7 @@ def process_new_monitor_files(source, items):
         # fichier comptent donc aussi comme tomes manquants.
         for missing_series_id, numbers in _placeholder_missing_volumes(cursor, series_ids).items():
             missing_by_series.setdefault(missing_series_id, set()).update(numbers)
+        _drop_contained_volumes(cursor, series_ids, missing_by_series)
         _drop_volumes_covered_by_completion(cursor, series_ids, missing_by_series)
         # Uniquement nécessaire pour l'upgrade qualité - tomes déjà possédés (tome
         # "plain", même périmètre que le matching manquant ci-dessous qui ne gère lui

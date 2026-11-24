@@ -4115,6 +4115,25 @@ function hasVolumeFile(v) {
     return !!v.filepath && v.filesystem_present !== false && v.filesystem_present !== 0;
 }
 
+// Tome possédé : son propre fichier, ou coché « contenu » dans le fichier d'un autre
+// tome (contained_in, voir _with_ownership côté Flask).
+function isVolumeOwnedOrContained(v) {
+    return hasVolumeFile(v) || v.contained_in !== undefined;
+}
+
+function _volumeContainedBadgeHtml(v) {
+    return `<span class="badge badge-success" data-tooltip="Ce tome est inclus dans le fichier du ${escapeHtml(v.contained_in_label || 'un autre tome')} (Éditer ce tome)">${svgIcon('package')} Dans le ${escapeHtml(v.contained_in_label || 'un autre tome')}</span>`;
+}
+
+function _parseContainedVolumes(v) {
+    try {
+        const list = typeof v.contains_volumes === 'string' ? JSON.parse(v.contains_volumes) : (v.contains_volumes || []);
+        return Array.isArray(list) ? list.map(n => Number(n)).filter(n => Number.isFinite(n)) : [];
+    } catch (e) {
+        return [];
+    }
+}
+
 function buildVolumeItemHtml(v, isOneshot, seriesTitle, seriesId) {
     const ci = v.comicinfo || {};
     const coverHtml = v.cover_path
@@ -4136,14 +4155,14 @@ function buildVolumeItemHtml(v, isOneshot, seriesTitle, seriesId) {
                         ${buildVolumeLinksIconHtml(v)}${buildVolumeMissingActionsGearHtml(v)}
                     </div>
                     <div class="volume-file-detail">
-                        <span class="badge badge-missing volume-missing-badge-clickable"
+                        ${v.contained_in !== undefined ? _volumeContainedBadgeHtml(v) : `<span class="badge badge-missing volume-missing-badge-clickable"
                               data-series-id="${seriesId || ''}"
                               data-series-title="${encodeURIComponent(seriesTitle || '')}"
                               data-volume-number="${v.volume_number != null ? v.volume_number : (v.integral_number != null ? v.integral_number : (v.hs_number != null ? v.hs_number : (v.episode_number != null ? v.episode_number : '')))}"
                               data-is-integral="${v.is_integral ? '1' : ''}"
                               data-is-hs="${v.is_hs ? '1' : ''}"
                               data-is-episode="${v.is_episode ? '1' : ''}"
-                              title="Rechercher ce tome sur EBDZ/Prowlarr">${svgIcon('search')} Non possédé</span>
+                              title="Rechercher ce tome sur EBDZ/Prowlarr">${svgIcon('search')} Non possédé</span>`}
                         ${ci.year ? ` <span class="volume-date"${_volumeDateTooltipAttr(v)}>${svgIcon('calendar')}${escapeHtml(_volumeDateLabel(v))}</span>` : ''}
                     </div>
                     <div class="volume-meta">
@@ -4559,7 +4578,7 @@ function buildVolumeTableRowHtml(v, isOneshot) {
             <td style="white-space:nowrap;"${_volumeDateTooltipAttr(v)}>${escapeHtml(String(_volumeDateLabel(v)))}</td>
             <td>${isPlaceholder ? '—' : escapeHtml((v.format || '?').toUpperCase())}</td>
             <td style="white-space:nowrap;" data-raw-size="${v.file_size || 0}">${isPlaceholder ? '—' : formatBytes(v.file_size)}</td>
-            <td class="volume-table-path" data-tooltip="${escapeHtml(v.filepath || '')}">${hasVolumeFile(v) ? escapeHtml(v.filepath) : buildVolumeTableMissingBadgeHtml(v)}</td>
+            <td class="volume-table-path" data-tooltip="${escapeHtml(v.filepath || '')}">${hasVolumeFile(v) ? escapeHtml(v.filepath) : (v.contained_in !== undefined ? _volumeContainedBadgeHtml(v) : buildVolumeTableMissingBadgeHtml(v))}</td>
             ${optionalCellsHtml}
             <td class="volume-table-actions"><div class="volume-table-actions-inner">${actionsHtml}</div></td>
         </tr>
@@ -4783,8 +4802,8 @@ function setVolumesOwnershipFilter(filter) {
 }
 
 function _matchesVolumesOwnershipFilter(v) {
-    if (volumesOwnershipFilter === 'owned') return hasVolumeFile(v);
-    if (volumesOwnershipFilter === 'missing') return !hasVolumeFile(v);
+    if (volumesOwnershipFilter === 'owned') return isVolumeOwnedOrContained(v);
+    if (volumesOwnershipFilter === 'missing') return !isVolumeOwnedOrContained(v);
     return true;
 }
 
@@ -4833,7 +4852,7 @@ function _groupVolumesByType(volumes, isOneshot = false) {
 }
 
 function _volumeGroupCountLabel(items) {
-    const owned = items.filter(v => hasVolumeFile(v)).length;
+    const owned = items.filter(v => isVolumeOwnedOrContained(v)).length;
     return `${owned} / ${items.length}`;
 }
 
@@ -7557,6 +7576,63 @@ function buildManualEditVolumeRenumberHtml(v, seriesId) {
     `;
 }
 
+// « Ce fichier contient aussi les tomes » : un fichier Tome 1 qui regroupe en réalité
+// les tomes 1, 2 et 3. Les tomes cochés comptent comme possédés (manquants, complétude,
+// surveillance, Nouveautés) - voir PUT /api/volumes/<id>/contains.
+function buildManualEditVolumeContainsHtml(v, seriesId) {
+    if (v.is_integral || v.is_hs || v.is_episode) return '';
+    const checked = new Set(_parseContainedVolumes(v));
+    const numbers = new Set(checked);
+    (_manualEditAllVolumes || []).forEach(ov => {
+        if (ov.id === v.id || ov.is_integral || ov.is_hs || ov.is_episode || ov.is_special) return;
+        if (ov.volume_number != null && ov.volume_number !== v.volume_number) numbers.add(Number(ov.volume_number));
+    });
+    if (!numbers.size) return '';
+    const boxes = [...numbers].sort((a, b) => a - b).map(n => {
+        const other = (_manualEditAllVolumes || []).find(ov => ov.volume_number === n && !ov.is_integral && !ov.is_hs && !ov.is_episode);
+        const suffix = other && hasVolumeFile(other) ? ' (déjà en bibliothèque)' : '';
+        return `<label class="manual-vol-contains-option" style="display:inline-flex;align-items:center;gap:4px;margin:2px 12px 2px 0;font-weight:normal;">
+            <input type="checkbox" class="manual-vol-contains-${v.id}" value="${n}"${checked.has(n) ? ' checked' : ''}> ${n}${escapeHtml(suffix)}
+        </label>`;
+    }).join('');
+    return `
+        <div class="manual-edit-contains-section" style="margin-top:10px;">
+            <div style="font-weight:600;margin-bottom:4px;">Ce fichier contient aussi les tomes</div>
+            <p class="help-text" style="margin:0 0 4px;">Cochez les tomes regroupés dans ce fichier : ils ne seront plus comptés comme manquants.</p>
+            <div>${boxes}</div>
+            <div class="manual-edit-actions-row" style="margin-top:6px;">
+                <button class="btn-neutral-sm" onclick="saveVolumeContains(${v.id}, ${seriesId})">${svgIcon('package')} Enregistrer les tomes contenus</button>
+                <span class="manual-edit-save-feedback" id="manual-vol-contains-feedback-${v.id}"></span>
+            </div>
+        </div>
+    `;
+}
+
+async function saveVolumeContains(volumeId, seriesId) {
+    const feedback = document.getElementById(`manual-vol-contains-feedback-${volumeId}`);
+    const numbers = [...document.querySelectorAll(`.manual-vol-contains-${volumeId}`)]
+        .filter(box => box.checked).map(box => Number(box.value));
+    if (feedback) feedback.textContent = '⏳ Enregistrement…';
+    try {
+        const response = await fetch(`/api/volumes/${volumeId}/contains`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ numbers })
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            if (feedback) feedback.innerHTML = `<span style="color:#dc2626;">❌ ${escapeHtml(data.error || 'Erreur inconnue')}</span>`;
+            return;
+        }
+        const own = (_manualEditAllVolumes || []).find(ov => ov.id === volumeId);
+        if (own) own.contains_volumes = JSON.stringify(data.numbers);
+        if (feedback) feedback.textContent = data.numbers.length ? `✅ Tomes ${data.numbers.join(', ')} inclus dans ce fichier` : '✅ Aucun autre tome inclus';
+        if (currentSeriesDetail && currentSeriesDetail.id === seriesId) await renderSeriesDetail(seriesId);
+    } catch (error) {
+        if (feedback) feedback.innerHTML = `<span style="color:#dc2626;">❌ Erreur de connexion: ${escapeHtml(error.message)}</span>`;
+    }
+}
+
 // L'option "(actuel)" du dropdown est desactivee (voir buildManualEditVolumeRenumberHtml)
 // - on ne peut pas la re-selectionner une fois qu'on a choisi autre chose, donc pas besoin
 // de renvoyer au serveur une soumission "meme numero qu'avant" (elle etait auparavant
@@ -7642,7 +7718,7 @@ function buildManualEditVolumeFieldsHtml(v, seriesId, seriesTitle, renameModalVo
     // à écrire dans un ComicInfo.xml pour ça, ce sont des colonnes DB séparées - voir
     // renumber_volume côté Flask) - affiché avant le repli "convertissez en cbz" plutôt
     // que bloqué par lui.
-    const renumberHtml = buildManualEditVolumeRenumberHtml(v, seriesId);
+    const renumberHtml = buildManualEditVolumeRenumberHtml(v, seriesId) + buildManualEditVolumeContainsHtml(v, seriesId);
     if (!writable) {
         return `
             ${renumberHtml}

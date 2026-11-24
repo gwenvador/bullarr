@@ -405,6 +405,8 @@ class LibraryScanner:
             ('page_width', 'INTEGER'),
             ('page_height', 'INTEGER'),
             ('page_size_file_size', 'INTEGER'),
+            # Autres tomes contenus dans ce fichier (liste JSON), voir volume_coverage.py.
+            ('contains_volumes', 'TEXT'),
         ]
 
         for col_name, col_type in volume_columns:
@@ -1985,6 +1987,14 @@ class LibraryScanner:
         ''', (series_id,))
         owned_main_album_count = cursor.fetchone()[0]
 
+        # Tomes cochés « contenus » dans le fichier d'un autre tome (ex. un fichier
+        # Tome 1 qui regroupe les tomes 1 à 3) : possédés au même titre qu'un fichier.
+        from volume_coverage import contained_volume_numbers
+        contained_volumes = set()
+        if has_any_tome_numbering:
+            contained_volumes = contained_volume_numbers(cursor, [series_id]).get(series_id, set())
+            owned_main_album_count += len(contained_volumes - set(volume_numbers))
+
         # Référence Bédéthèque du nombre total de tomes de la série, si connue (matching
         # déjà fait). Utilisée pour ne pas perdre les tomes manquants au-delà du dernier
         # tome possédé ni avant le premier: sans elle, une série ajoutée "vide" depuis
@@ -2052,6 +2062,7 @@ class LibraryScanner:
             tome_range = self._parse_integral_tome_range(title or '')
             if tome_range:
                 integral_covered_volumes.update(range(tome_range[0], tome_range[1] + 1))
+        integral_covered_volumes |= contained_volumes
         gap_missing_volumes -= integral_covered_volumes
 
         if has_any_tome_numbering:
