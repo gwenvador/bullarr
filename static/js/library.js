@@ -7582,28 +7582,26 @@ function buildManualEditVolumeRenumberHtml(v, seriesId) {
 function buildManualEditVolumeContainsHtml(v, seriesId) {
     if (v.is_integral || v.is_hs || v.is_episode) return '';
     const checked = new Set(_parseContainedVolumes(v));
+    // Seuls les tomes sans fichier sont proposés (plus ceux déjà cochés) : un tome déjà
+    // en bibliothèque n'a pas à être couvert par ce fichier.
     const numbers = new Set(checked);
     (_manualEditAllVolumes || []).forEach(ov => {
         if (ov.id === v.id || ov.is_integral || ov.is_hs || ov.is_episode || ov.is_special) return;
-        if (ov.volume_number != null && ov.volume_number !== v.volume_number) numbers.add(Number(ov.volume_number));
+        if (ov.volume_number != null && ov.volume_number !== v.volume_number && !hasVolumeFile(ov)) numbers.add(Number(ov.volume_number));
     });
     if (!numbers.size) return '';
-    const boxes = [...numbers].sort((a, b) => a - b).map(n => {
-        const other = (_manualEditAllVolumes || []).find(ov => ov.volume_number === n && !ov.is_integral && !ov.is_hs && !ov.is_episode);
-        const suffix = other && hasVolumeFile(other) ? ' (déjà en bibliothèque)' : '';
-        return `<label class="manual-vol-contains-option" style="display:inline-flex;align-items:center;gap:4px;margin:2px 12px 2px 0;font-weight:normal;">
-            <input type="checkbox" class="manual-vol-contains-${v.id}" value="${n}"${checked.has(n) ? ' checked' : ''}> ${n}${escapeHtml(suffix)}
-        </label>`;
-    }).join('');
+    const pills = [...numbers].sort((a, b) => a - b).map(n => `
+        <label class="manual-vol-contains-pill">
+            <input type="checkbox" class="manual-vol-contains-${v.id}" value="${n}"${checked.has(n) ? ' checked' : ''} onchange="saveVolumeContains(${v.id}, ${seriesId})">
+            <span>T${n}</span>
+        </label>`).join('');
     return `
-        <div class="manual-edit-contains-section" style="margin-top:10px;">
-            <div style="font-weight:600;margin-bottom:4px;">Ce fichier contient aussi les tomes</div>
-            <p class="help-text" style="margin:0 0 4px;">Cochez les tomes regroupés dans ce fichier : ils ne seront plus comptés comme manquants.</p>
-            <div>${boxes}</div>
-            <div class="manual-edit-actions-row" style="margin-top:6px;">
-                <button class="btn-neutral-sm" onclick="saveVolumeContains(${v.id}, ${seriesId})">${svgIcon('package')} Enregistrer les tomes contenus</button>
+        <div class="manual-edit-renumber-section manual-edit-contains-section">
+            <div class="manual-edit-contains-title">Tomes inclus dans ce fichier
                 <span class="manual-edit-save-feedback" id="manual-vol-contains-feedback-${v.id}"></span>
             </div>
+            <div class="manual-edit-contains-pills">${pills}</div>
+            <div class="manual-edit-contains-hint">Un tome coché ne compte plus comme manquant.</div>
         </div>
     `;
 }
@@ -7612,7 +7610,7 @@ async function saveVolumeContains(volumeId, seriesId) {
     const feedback = document.getElementById(`manual-vol-contains-feedback-${volumeId}`);
     const numbers = [...document.querySelectorAll(`.manual-vol-contains-${volumeId}`)]
         .filter(box => box.checked).map(box => Number(box.value));
-    if (feedback) feedback.textContent = '⏳ Enregistrement…';
+    if (feedback) feedback.textContent = '…';
     try {
         const response = await fetch(`/api/volumes/${volumeId}/contains`, {
             method: 'PUT',
@@ -7621,15 +7619,15 @@ async function saveVolumeContains(volumeId, seriesId) {
         });
         const data = await response.json();
         if (!response.ok || !data.success) {
-            if (feedback) feedback.innerHTML = `<span style="color:#dc2626;">❌ ${escapeHtml(data.error || 'Erreur inconnue')}</span>`;
+            if (feedback) feedback.innerHTML = `<span style="color:#dc2626;">${escapeHtml(data.error || 'Erreur')}</span>`;
             return;
         }
         const own = (_manualEditAllVolumes || []).find(ov => ov.id === volumeId);
         if (own) own.contains_volumes = JSON.stringify(data.numbers);
-        if (feedback) feedback.textContent = data.numbers.length ? `✅ Tomes ${data.numbers.join(', ')} inclus dans ce fichier` : '✅ Aucun autre tome inclus';
-        if (currentSeriesDetail && currentSeriesDetail.id === seriesId) await renderSeriesDetail(seriesId);
+        if (feedback) feedback.textContent = '✓ Enregistré';
+        if (currentSeriesDetail && currentSeriesDetail.id === seriesId) renderSeriesDetail(seriesId);
     } catch (error) {
-        if (feedback) feedback.innerHTML = `<span style="color:#dc2626;">❌ Erreur de connexion: ${escapeHtml(error.message)}</span>`;
+        if (feedback) feedback.innerHTML = `<span style="color:#dc2626;">${escapeHtml(error.message)}</span>`;
     }
 }
 

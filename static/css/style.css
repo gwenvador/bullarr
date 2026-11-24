@@ -2832,6 +2832,61 @@ h2 {
     font-size: 0.85em;
 }
 
+/* « Tomes inclus dans ce fichier » (Éditer ce tome) : pastilles à bascule. */
+.manual-edit-contains-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.8em;
+    font-weight: 500;
+    color: var(--color-text-muted);
+    letter-spacing: 0.01em;
+    margin-bottom: 8px;
+}
+.manual-edit-contains-title .manual-edit-save-feedback { font-weight: normal; }
+.manual-edit-contains-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.manual-edit-renumber-section label.manual-vol-contains-pill {
+    display: inline-flex;
+    flex-direction: row;
+    margin: 0;
+    cursor: pointer;
+}
+.manual-vol-contains-pill input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+}
+.manual-vol-contains-pill span {
+    display: inline-block;
+    min-width: 2.6em;
+    text-align: center;
+    padding: 4px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: 0.95em;
+    font-weight: 500;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.manual-vol-contains-pill:hover span { border-color: var(--color-accent); }
+.manual-vol-contains-pill input:checked + span {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: #fff;
+}
+.manual-vol-contains-pill input:focus-visible + span {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+.manual-edit-contains-hint {
+    margin-top: 8px;
+    font-size: 0.78em;
+    color: var(--color-text-muted);
+}
+
 /* Boutons neutres (mêmes gris que "Annuler" de la modale de renommage) pour les actions
    secondaires - navigation vers une autre action (renommer) plutôt qu'un enregistrement.
    Les boutons "Enregistrer" utilisent .btn (accent indigo par défaut de l'app): le vert
