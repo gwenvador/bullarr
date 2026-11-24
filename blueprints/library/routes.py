@@ -2620,6 +2620,14 @@ def _with_ownership(volumes):
     déplacement d'un tome) pour marquer ✓ ou griser ceux qui sont déjà en bibliothèque."""
     for volume in volumes:
         volume['is_owned'] = bool((volume.get('filepath') or '').strip()) and volume.get('filesystem_present') != 0
+    return _annotate_contained_volumes(volumes)
+
+
+def _annotate_contained_volumes(volumes):
+    """Marque contained_in sur les tomes sans fichier couverts par le fichier d'un autre tome."""
+    for volume in volumes:
+        if 'is_owned' not in volume:
+            volume['is_owned'] = bool((volume.get('filepath') or '').strip()) and volume.get('filesystem_present') != 0
     # Tome sans fichier coché « contenu » dans le fichier d'un autre tome : contained_in
     # porte le numéro de ce tome (affiché « Dans le tome N » au lieu de « Non possédé »).
     from volume_coverage import parse_contained_numbers
@@ -3655,7 +3663,7 @@ def get_series_details(series_id):
             SELECT id, part_number, part_name, volume_number, filename, filepath, filesystem_present, filesystem_checked_at,
                    author, year, resolution, release_group, file_size, page_count, format, comicinfo, cover_path,
                    komga_book_url, komga_book_id, is_integral, integral_number, is_hs, hs_number, is_episode, episode_number,
-                   is_special, special_label, is_bis, bis_suffix, page_width, page_height
+                   is_special, special_label, is_bis, bis_suffix, page_width, page_height, contains_volumes
             FROM volumes
             WHERE series_id = ?
             ORDER BY part_number, (volume_number IS NULL), volume_number, COALESCE(is_bis, 0), LOWER(COALESCE(bis_suffix, '')), integral_number, filename
@@ -3693,6 +3701,7 @@ def get_series_details(series_id):
                 'filepath': vol['filepath'],
                 'filesystem_present': vol['filesystem_present'],
                 'filesystem_checked_at': vol['filesystem_checked_at'],
+                'contains_volumes': vol['contains_volumes'],
                 'author': vol['author'],
                 'year': vol['year'],
                 'resolution': vol['resolution'],
@@ -3733,6 +3742,8 @@ def get_series_details(series_id):
         for volume in volumes:
             web = str((volume['comicinfo'] or {}).get('web') or '').rstrip('/')
             volume['isbn'] = isbn_by_url.get(web)
+        # Tomes cochés « inclus » dans le fichier d'un autre tome (Éditer ce tome).
+        _annotate_contained_volumes(volumes)
 
         # Les recommandations « À lire aussi » sont mises en cache lors du dernier
         # scraping Bédéthèque, mais l'état « déjà en bibliothèque » se vérifie à chaque
