@@ -4276,6 +4276,11 @@ table thead th.column-drag-over { box-shadow: inset 3px 0 var(--color-accent); }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.volume-contained-badge {
+    font-family: 'Inter', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    overflow: visible;
+    white-space: nowrap;
+}
 .volumes-table > thead > tr > th {
     overflow: hidden;
     text-overflow: ellipsis;

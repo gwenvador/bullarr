@@ -4121,8 +4121,11 @@ function isVolumeOwnedOrContained(v) {
     return hasVolumeFile(v) || v.contained_in !== undefined;
 }
 
-function _volumeContainedBadgeHtml(v) {
-    return `<span class="badge badge-success" data-tooltip="Ce tome est inclus dans le fichier du ${escapeHtml(v.contained_in_label || 'un autre tome')} (Éditer ce tome)">${svgIcon('package')} Dans le ${escapeHtml(v.contained_in_label || 'un autre tome')}</span>`;
+function _volumeContainedBadgeHtml(v, compact) {
+    const label = v.contained_in_label || 'un autre tome';
+    // Vue tableau : colonne étroite, libellé court « Dans T1 ».
+    const text = compact && v.contained_in != null ? `Dans T${v.contained_in}` : `Dans le ${label}`;
+    return `<span class="badge badge-success volume-contained-badge" data-tooltip="Ce tome est inclus dans le fichier du ${escapeHtml(label)} (Éditer ce tome)">${svgIcon('package')} ${escapeHtml(text)}</span>`;
 }
 
 function _parseContainedVolumes(v) {
@@ -4578,7 +4581,7 @@ function buildVolumeTableRowHtml(v, isOneshot) {
             <td style="white-space:nowrap;"${_volumeDateTooltipAttr(v)}>${escapeHtml(String(_volumeDateLabel(v)))}</td>
             <td>${isPlaceholder ? '—' : escapeHtml((v.format || '?').toUpperCase())}</td>
             <td style="white-space:nowrap;" data-raw-size="${v.file_size || 0}">${isPlaceholder ? '—' : formatBytes(v.file_size)}</td>
-            <td class="volume-table-path" data-tooltip="${escapeHtml(v.filepath || '')}">${hasVolumeFile(v) ? escapeHtml(v.filepath) : (v.contained_in !== undefined ? _volumeContainedBadgeHtml(v) : buildVolumeTableMissingBadgeHtml(v))}</td>
+            <td class="volume-table-path" data-tooltip="${escapeHtml(v.filepath || '')}">${hasVolumeFile(v) ? escapeHtml(v.filepath) : (v.contained_in !== undefined ? _volumeContainedBadgeHtml(v, true) : buildVolumeTableMissingBadgeHtml(v))}</td>
             ${optionalCellsHtml}
             <td class="volume-table-actions"><div class="volume-table-actions-inner">${actionsHtml}</div></td>
         </tr>
