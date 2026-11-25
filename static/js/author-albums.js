@@ -454,6 +454,23 @@ async function _addSelectedAuthorAlbums(soleLibraryId) {
     // Barre d'actions masquée pendant l'ajout (évite un second clic qui relancerait la même sélection).
     const bar = document.getElementById('author-albums-bulk-actions-bar');
     if (bar) { bar.style.display = 'none'; bar.innerHTML = ''; }
+    // « l'icone devrait s'animer » : chaque série sélectionnée affiche le spinner sur son
+    // bouton d'ajout jusqu'à son tour (ajout séquentiel), puis passe « En bibliothèque »
+    // en cas de succès ou retrouve son bouton en cas d'échec.
+    const pendingButtons = new Map();
+    for (const cb of checkboxes) {
+        const btn = cb.closest('.author-album-row, .series-table-row')?.querySelector('.series-add-btn, .enrich-add');
+        if (!btn) continue;
+        pendingButtons.set(cb, { btn, html: btn.innerHTML });
+        btn.disabled = true;
+        btn.innerHTML = btn.classList.contains('enrich-add')
+            ? `${svgIcon('loader-circle', 'icon-spin')}<span>Ajout…</span>`
+            : svgIcon('loader-circle', 'icon-spin');
+    }
+    const restoreButton = cb => {
+        const p = pendingButtons.get(cb);
+        if (p) { p.btn.disabled = false; p.btn.innerHTML = p.html; }
+    };
     for (const cb of checkboxes) {
         const index = parseInt(cb.dataset.index, 10);
         const album = _authorAlbumsCache[index];
@@ -469,9 +486,10 @@ async function _addSelectedAuthorAlbums(soleLibraryId) {
                 addedSeries.push({ id: data.series_id, title: album.title });
                 if (data.auto_acquire_started) autoStarted = true;
                 _markAuthorAlbumAdded(index, data.series_id);
-            } else failed++;
+            } else { failed++; restoreButton(cb); }
         } catch (e) {
             failed++;
+            restoreButton(cb);
         }
     }
     const added = addedSeries.length;

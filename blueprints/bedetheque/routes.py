@@ -2336,13 +2336,19 @@ def _sync_bedetheque_placeholder_volumes(series_id, info, scraper):
     # Quand Bédéthèque ne fournit aucun numéro structuré mais liste plusieurs albums,
     # l'ordre de la fiche devient leur numérotation stable (1..N). On ne l'applique pas
     # aux listes composées d'intégrales/HS identifiables par leur préfixe.
-    all_unstructured = len(bd_volumes_for_order) > 1 and all(
-        v.get('number') is None and not _parse_int_hs_prefix((v.get('title') or '').strip())[0]
-        and not _parse_int_hs_prefix((v.get('title') or '').strip())[2]
-        for v in bd_volumes_for_order
-    )
-    for ordinal, bd_vol in enumerate(bd_volumes_for_order, 1):
-        number = ordinal if all_unstructured else bd_vol.get('number')
+    # Les intégrales/HS identifiables par leur préfixe gardent leur propre classement et
+    # ne comptent pas dans cet ordre : « 2 albums sans numéro + INT » donne Tome 1, Tome 2
+    # et l'intégrale (série 1564), au lieu de 3 albums non numérotés.
+    def _is_int_or_hs(v):
+        parsed = _parse_int_hs_prefix((v.get('title') or '').strip())
+        return bool(parsed[0] or parsed[2])
+    regular_for_order = [v for v in bd_volumes_for_order if not _is_int_or_hs(v)]
+    all_unstructured = len(regular_for_order) > 1 and all(v.get('number') is None for v in regular_for_order)
+    if all_unstructured:
+        is_oneshot_series = False
+    regular_ordinals = {id(v): n for n, v in enumerate(regular_for_order, 1)}
+    for bd_vol in bd_volumes_for_order:
+        number = regular_ordinals.get(id(bd_vol)) if all_unstructured else bd_vol.get('number')
         title = (bd_vol.get('title') or '').strip()
         # Classification (is_integral/is_hs/is_episode/is_special) factorisée dans
         # _classify_bedetheque_number - réutilisée par update_metadata_volume/
@@ -2600,9 +2606,18 @@ def add_series_from_bedetheque():
         # la fiche série affiche ainsi directement la liste des tomes à récupérer.
         bd_volumes = info.get('volumes') or []
         missing = sorted({v['number'] for v in bd_volumes if v.get('number') is not None})
+        # « pourquoi j'ai autant de volumes » (série 1564, La planète des Sages) :
+        # Bédéthèque peut afficher « One shot » sur une fiche qui liste PLUSIEURS albums
+        # sans numéro (+ une intégrale). Un vrai one-shot n'a qu'un seul album courant
+        # (hors intégrales/HS) ; au-delà, ce sont des tomes 1..N dans l'ordre de la fiche,
+        # sinon les placeholders « One-shot » sans numéro ne sont jamais repris par les
+        # fichiers « #01 »/« #02 » importés ensuite et la série affiche des doublons.
+        regular_albums = [v for v in bd_volumes
+                          if not any(_parse_int_hs_prefix((v.get('title') or '').strip())[i] for i in (0, 2))]
+        status_one_shot = (info.get('status') or '').strip().lower() == 'one shot'
+        is_one_shot = status_one_shot and len(regular_albums) <= 1
         if not missing and bd_volumes:
-            is_one_shot = (info.get('status') or '').strip().lower() == 'one shot'
-            missing = [None] if is_one_shot or len(bd_volumes) == 1 else list(range(1, len(bd_volumes) + 1))
+            missing = [None] if is_one_shot or len(regular_albums) <= 1 else list(range(1, len(regular_albums) + 1))
 
         cursor.execute('''
             INSERT INTO series (library_id, title, path, total_volumes, missing_volumes, has_parts)
@@ -2610,7 +2625,7 @@ def add_series_from_bedetheque():
         ''', (library_id, series_title, series_path, json.dumps(missing)))
         series_id = cursor.lastrowid
 
-        if (info.get('status') or '').strip().lower() == 'one shot':
+        if is_one_shot:
             cursor.execute('UPDATE series SET is_oneshot = 1 WHERE id = ?', (series_id,))
 
         from blueprints.ai.auto_tag import queue_new_series
