@@ -119,14 +119,14 @@ async function _renderAuthorAlbumsList() {
         ${librarySelectHtml}
         <label class="author-albums-select-all-row">
             <input type="checkbox" id="author-albums-modal-select-all" onchange="_toggleAllAuthorAlbums(this.checked)">
-            Tout sélectionner (${_authorAlbumsCache.length})
+            Tout sélectionner (<span class="author-albums-selectable-count">${_authorAlbumsCache.filter(a => !a.already_in_library).length}</span>)
         </label>
         <div id="author-albums-bulk-actions-bar" class="volume-bulk-actions-bar" style="display:none; margin-bottom:10px;"></div>
         <div id="author-albums-modal-no-match" class="no-data" style="display:none;"><p>Aucune série ne correspond à ce filtre.</p></div>
         <div class="author-albums-list">
             ${_authorAlbumsCache.map((a, i) => `
                 <label class="overview-row author-album-row${a.already_in_library ? ' author-album-row-owned' : ''}" data-author-album-title="${escapeHtml(a.title.toLowerCase())}">
-                    <input type="checkbox" class="author-album-checkbox" data-index="${i}" onchange="_updateAuthorAlbumsBulkActionsBar()" style="width:18px; height:18px; cursor:pointer; flex-shrink:0;">
+                    <input type="checkbox" class="author-album-checkbox" data-index="${i}" onchange="_updateAuthorAlbumsBulkActionsBar()" style="width:18px; height:18px; cursor:pointer; flex-shrink:0;"${a.already_in_library ? ' disabled data-tooltip="Déjà dans votre bibliothèque"' : ''}>
                     <div class="overview-info">
                         <div class="overview-title">${a.series_id ? `<a href="/series/${a.series_id}" class="author-album-title-link" onclick="event.stopPropagation()" data-tooltip="Ouvrir dans la bibliothèque">${escapeHtml(a.title)}</a>` : escapeHtml(a.title)}</div>
                         <div class="overview-tags">
@@ -246,7 +246,7 @@ async function _renderAuthorAlbumsTable(containerEl, titleEl, authorName, author
             <tbody>
                 ${_authorAlbumsCache.map((a, i) => `
                     <tr class="series-table-row${a.already_in_library ? ' author-album-row-owned' : ''}">
-                        <td class="volume-table-select-cell"><input type="checkbox" class="author-album-checkbox" data-index="${i}" aria-label="Sélectionner ${escapeHtml(a.title)}" onchange="_updateAuthorAlbumsBulkActionsBar()"></td>
+                        <td class="volume-table-select-cell"><input type="checkbox" class="author-album-checkbox" data-index="${i}" aria-label="Sélectionner ${escapeHtml(a.title)}" onchange="_updateAuthorAlbumsBulkActionsBar()"${a.already_in_library ? ' disabled data-tooltip="Déjà dans votre bibliothèque"' : ''}></td>
                         <td><a class="author-album-link" href="${escapeHtml(a.bedetheque_url)}" target="_blank" rel="noopener">${escapeHtml(a.title)}</a><a class="indispensable-source-link" href="${escapeHtml(a.bedetheque_url)}" target="_blank" rel="noopener" data-tooltip="Voir sur Bédéthèque">${svgIcon('external-link')}</a></td>
                         <td class="author-album-year-cell">${yearLabel(a)}</td>
                         <td class="author-album-action-cell" data-owned="${a.already_in_library ? '1' : '0'}">${a.already_in_library
@@ -293,8 +293,41 @@ function filterAuthorAlbumsTable(field, value) {
     });
 }
 
+// « pourquoi on peut selectionner les entrees qui sont deja dans la bibliotheque » :
+// les séries déjà en bibliothèque ont une case désactivée ; « Tout sélectionner » ne
+// coche que les cases actives des lignes visibles (filtre en cours respecté).
 function _toggleAllAuthorAlbums(checked) {
-    document.querySelectorAll('.author-album-checkbox').forEach(cb => { cb.checked = checked; });
+    document.querySelectorAll('.author-album-checkbox').forEach(cb => {
+        const row = cb.closest('.author-album-row, .series-table-row');
+        const hidden = row && (row.hidden || row.style.display === 'none');
+        cb.checked = checked && !cb.disabled && !hidden;
+    });
+    if (!checked) document.querySelectorAll('#author-albums-modal-select-all, #author-albums-select-all').forEach(el => { el.checked = false; });
+    _updateAuthorAlbumsBulkActionsBar();
+}
+
+// Met la ligne (modale ou tableau) dans l'état « En bibliothèque » après un ajout :
+// case décochée et désactivée, bouton d'ajout retiré, lien vers la fiche.
+function _markAuthorAlbumAdded(index, seriesId) {
+    const album = _authorAlbumsCache[index];
+    if (album) { album.already_in_library = true; album.series_id = seriesId; }
+    document.querySelectorAll(`.author-album-checkbox[data-index="${index}"]`).forEach(cb => {
+        cb.checked = false;
+        cb.disabled = true;
+        cb.dataset.tooltip = 'Déjà dans votre bibliothèque';
+        const row = cb.closest('.author-album-row, .series-table-row');
+        if (!row || row.classList.contains('author-album-row-owned')) return;
+        row.classList.add('author-album-row-owned');
+        const cell = row.querySelector('.author-album-action-cell');
+        if (cell) { cell.dataset.owned = '1'; cell.innerHTML = enrichOpenHtml(seriesId, 'Ajoutée'); }
+        const titleEl = row.querySelector('.overview-title');
+        if (titleEl && album) titleEl.innerHTML = `<a href="/series/${seriesId}" class="author-album-title-link" onclick="event.stopPropagation()" data-tooltip="Ouvrir dans la bibliothèque">${escapeHtml(album.title)}</a>`;
+        const tags = row.querySelector('.overview-tags');
+        if (tags && !tags.querySelector('.author-album-owned-tag')) tags.insertAdjacentHTML('beforeend', `<span class="overview-tag author-album-owned-tag">${svgIcon('check')} En bibliothèque</span>`);
+        row.querySelector('.series-add-btn')?.remove();
+    });
+    const remaining = _authorAlbumsCache.filter(a => !a.already_in_library).length;
+    document.querySelectorAll('.author-albums-selectable-count').forEach(el => { el.textContent = remaining; });
     _updateAuthorAlbumsBulkActionsBar();
 }
 
@@ -353,17 +386,8 @@ async function addAuthorAlbumZap(index, button) {
         });
         const data = await response.json();
         if (!data.success) throw new Error(data.error || 'Ajout impossible');
-        album.already_in_library = true;
-        album.series_id = data.series_id;
-        const row = button.closest('.author-album-row');
-        row?.classList.add('author-album-row-owned');
-        const checkbox = row?.querySelector('input[type="checkbox"]');
-        if (checkbox) { checkbox.checked = false; checkbox.disabled = true; }
-        const titleEl = row?.querySelector('.overview-title');
-        if (titleEl) titleEl.innerHTML = `<a href="/series/${data.series_id}" class="author-album-title-link" onclick="event.stopPropagation()" data-tooltip="Ouvrir dans la bibliothèque">${escapeHtml(album.title)}</a>`;
-        row?.querySelector('.overview-tags')?.insertAdjacentHTML('beforeend', `<span class="overview-tag author-album-owned-tag">${svgIcon('check')} En bibliothèque</span>`);
+        _markAuthorAlbumAdded(index, data.series_id);
         button.remove();
-        _updateAuthorAlbumsBulkActionsBar();
         const missing = (data.missing_volumes || []).length;
         const dl = data.already_exists ? ' (déjà dans la bibliothèque)'
             : data.auto_acquire_started ? ` ; téléchargement de ${missing} tome${missing > 1 ? 's' : ''} manquant${missing > 1 ? 's' : ''} lancé.`
@@ -397,15 +421,7 @@ async function addAuthorAlbum(index, button) {
         });
         const data = await response.json();
         if (!data.success) throw new Error(data.error || 'Ajout impossible');
-        album.already_in_library = true;
-        album.series_id = data.series_id;
-        const cell = button.closest('td');
-        const row = button.closest('tr');
-        if (cell) { cell.dataset.owned = '1'; cell.innerHTML = enrichOpenHtml(data.series_id, 'Ajoutée'); }
-        row?.classList.add('author-album-row-owned');
-        const checkbox = row?.querySelector('input[type="checkbox"]');
-        if (checkbox) { checkbox.checked = false; checkbox.disabled = true; }
-        _updateAuthorAlbumsBulkActionsBar();
+        _markAuthorAlbumAdded(index, data.series_id);
         showToast('author-albums-add', `« ${album.title} » ajoutée.`, { icon: 'check', autoHideMs: 4000, href: `/series/${data.series_id}` });
     } catch (e) {
         button.disabled = false;
@@ -415,7 +431,7 @@ async function addAuthorAlbum(index, button) {
 }
 
 async function _addSelectedAuthorAlbums(soleLibraryId) {
-    const checkboxes = Array.from(document.querySelectorAll('.author-album-checkbox:checked'));
+    const checkboxes = Array.from(document.querySelectorAll('.author-album-checkbox:checked:not(:disabled)'));
     if (checkboxes.length === 0) {
         showToast('author-albums-add', 'Sélectionnez au moins une série.', { icon: 'triangle-alert', autoHideMs: 4000 });
         return;
@@ -435,8 +451,13 @@ async function _addSelectedAuthorAlbums(soleLibraryId) {
     let failed = 0;
     const addedSeries = [];
     let autoStarted = false;
+    // Barre d'actions masquée pendant l'ajout (évite un second clic qui relancerait la même sélection).
+    const bar = document.getElementById('author-albums-bulk-actions-bar');
+    if (bar) { bar.style.display = 'none'; bar.innerHTML = ''; }
     for (const cb of checkboxes) {
-        const album = _authorAlbumsCache[parseInt(cb.dataset.index, 10)];
+        const index = parseInt(cb.dataset.index, 10);
+        const album = _authorAlbumsCache[index];
+        if (!album || album.already_in_library) continue;
         try {
             const response = await fetch('/api/bedetheque/add-series', {
                 method: 'POST',
@@ -444,12 +465,17 @@ async function _addSelectedAuthorAlbums(soleLibraryId) {
                 body: JSON.stringify({ url: album.bedetheque_url, library_id: libraryId })
             });
             const data = await response.json();
-            if (data.success) { addedSeries.push({ id: data.series_id, title: album.title }); if (data.auto_acquire_started) autoStarted = true; } else failed++;
+            if (data.success) {
+                addedSeries.push({ id: data.series_id, title: album.title });
+                if (data.auto_acquire_started) autoStarted = true;
+                _markAuthorAlbumAdded(index, data.series_id);
+            } else failed++;
         } catch (e) {
             failed++;
         }
     }
     const added = addedSeries.length;
+    _toggleAllAuthorAlbums(false);
     showToast(
         'author-albums-add',
         `${added} ${pluralize(added, 'série')} ${pluralize(added, 'ajoutée')}${failed ? `, ${failed} ${pluralize(failed, 'échec')}` : ''}${added ? (autoStarted ? ' ; téléchargement des tomes manquants lancé.' : " ; rien n'est téléchargé (option « Télécharger automatiquement à l'ajout » désactivée).") : '.'}`,
