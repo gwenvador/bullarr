@@ -1104,7 +1104,7 @@ function _positionSeriesCoverPreview(event) {
 
 function _bindSeriesCoverPreview() {
     document.addEventListener('mouseover', event => {
-        const cell = event.target.closest && event.target.closest('.series-table-title[data-cover]');
+        const cell = event.target.closest && event.target.closest('.series-table-title[data-cover], .volume-table-name[data-cover]');
         if (!cell) return;
         if (event.relatedTarget && cell.contains(event.relatedTarget)) return;
         clearTimeout(_seriesCoverPreviewTimer);
@@ -1115,7 +1115,7 @@ function _bindSeriesCoverPreview() {
         if (_seriesCoverPreviewEl && _seriesCoverPreviewEl.classList.contains('visible')) _positionSeriesCoverPreview(event);
     });
     document.addEventListener('mouseout', event => {
-        const cell = event.target.closest && event.target.closest('.series-table-title[data-cover]');
+        const cell = event.target.closest && event.target.closest('.series-table-title[data-cover], .volume-table-name[data-cover]');
         if (!cell || (event.relatedTarget && cell.contains(event.relatedTarget))) return;
         _hideSeriesCoverPreview();
     });
@@ -4577,7 +4577,7 @@ function buildVolumeTableRowHtml(v, isOneshot) {
         <tr class="volume-table-row${isPlaceholder ? ' volume-table-row-placeholder' : ' volume-table-row-owned'}" data-group="${groupKey}"${groupHiddenStyle}>
             ${selectCellHtml}
             <td${v.is_special ? ` data-tooltip="${escapeHtml(_volumeNumberBadgeTooltip(v))}"` : ''}>${numberLabel}</td>
-            <td class="volume-table-name" data-tooltip="${escapeHtml(name)}">${buildVolumeUpscaledBadgeHtml(v, true)}${escapeHtml(name)}${buildVolumeReadingBadgeHtml(v)}</td>
+            <td class="volume-table-name" ${v.cover_path ? `data-cover="${escapeHtml('/' + v.cover_path)}"` : `data-tooltip="${escapeHtml(name)}"`} data-cover-title="${escapeHtml(name)}">${buildVolumeUpscaledBadgeHtml(v, true)}${escapeHtml(name)}${buildVolumeReadingBadgeHtml(v)}</td>
             <td style="white-space:nowrap;"${_volumeDateTooltipAttr(v)}>${escapeHtml(String(_volumeDateLabel(v)))}</td>
             <td>${isPlaceholder ? '—' : escapeHtml((v.format || '?').toUpperCase())}</td>
             <td style="white-space:nowrap;" data-raw-size="${v.file_size || 0}">${isPlaceholder ? '—' : formatBytes(v.file_size)}</td>
