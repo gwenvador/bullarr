@@ -247,7 +247,7 @@ async function _renderAuthorAlbumsTable(containerEl, titleEl, authorName, author
                 ${_authorAlbumsCache.map((a, i) => `
                     <tr class="series-table-row${a.already_in_library ? ' author-album-row-owned' : ''}">
                         <td class="volume-table-select-cell"><input type="checkbox" class="author-album-checkbox" data-index="${i}" aria-label="Sélectionner ${escapeHtml(a.title)}" onchange="_updateAuthorAlbumsBulkActionsBar()"${a.already_in_library ? ' disabled data-tooltip="Déjà dans votre bibliothèque"' : ''}></td>
-                        <td><a class="author-album-link" href="${escapeHtml(a.bedetheque_url)}" target="_blank" rel="noopener">${escapeHtml(a.title)}</a><a class="indispensable-source-link" href="${escapeHtml(a.bedetheque_url)}" target="_blank" rel="noopener" data-tooltip="Voir sur Bédéthèque">${svgIcon('external-link')}</a></td>
+                        <td><a class="author-album-link" href="${escapeHtml(a.bedetheque_url)}" data-cover-bdt-url="${escapeHtml(a.bedetheque_url)}" target="_blank" rel="noopener">${escapeHtml(a.title)}</a><a class="indispensable-source-link" href="${escapeHtml(a.bedetheque_url)}" target="_blank" rel="noopener" data-tooltip="Voir sur Bédéthèque">${svgIcon('external-link')}</a></td>
                         <td class="author-album-year-cell">${yearLabel(a)}</td>
                         <td class="author-album-action-cell" data-owned="${a.already_in_library ? '1' : '0'}">${a.already_in_library
                             ? (a.series_id ? enrichOpenHtml(a.series_id) : `<span class="indisp-status indisp-status-ok" data-tooltip="Déjà dans votre bibliothèque">${svgIcon('check')} En bibliothèque</span>`)
@@ -258,6 +258,54 @@ async function _renderAuthorAlbumsTable(containerEl, titleEl, authorName, author
         </table>
     `;
     initClearableSearchInputs(containerEl);
+    _initAuthorAlbumsCoverPreview(containerEl);
+}
+
+// « si je met la souris sur le titre ca doit mettre le cover en tooltip » : même aperçu que
+// Nouveautés (classe .nouveautes-cover-tip, endpoint /api/bedetheque/series-cover), lu une
+// fois par série puis gardé pour la page.
+const _authorAlbumsCoverCache = new Map();
+function _authorAlbumsCover(url) {
+    if (!_authorAlbumsCoverCache.has(url)) {
+        _authorAlbumsCoverCache.set(url, fetch(`/api/bedetheque/series-cover?url=${encodeURIComponent(url)}`)
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+                // Bédéthèque en pause ou budget atteint : on réessaiera au prochain survol.
+                if (!data || data.limited) _authorAlbumsCoverCache.delete(url);
+                return data && data.cover ? data.cover : null;
+            })
+            .catch(() => { _authorAlbumsCoverCache.delete(url); return null; }));
+    }
+    return _authorAlbumsCoverCache.get(url);
+}
+
+function _initAuthorAlbumsCoverPreview(containerEl) {
+    if (!containerEl || containerEl._coverPreview) return;
+    containerEl._coverPreview = true;
+    const tip = document.createElement('div');
+    tip.className = 'nouveautes-cover-tip';
+    tip.hidden = true;
+    document.body.appendChild(tip);
+    let current = null;
+    containerEl.addEventListener('mouseover', async event => {
+        const target = event.target.closest('[data-cover-bdt-url]');
+        if (!target || target === current) return;
+        current = target;
+        const cover = await _authorAlbumsCover(target.dataset.coverBdtUrl);
+        if (current !== target || !cover) return;
+        tip.innerHTML = `<img src="${escapeHtml(cover)}" alt=""><span>${escapeHtml(target.textContent.trim())}</span>`;
+        const rect = target.getBoundingClientRect();
+        tip.style.left = `${Math.max(8, Math.min(window.innerWidth - 162, rect.right + 12))}px`;
+        tip.style.top = `${Math.max(8, Math.min(window.innerHeight - 250, rect.top - 40))}px`;
+        tip.hidden = false;
+    });
+    containerEl.addEventListener('mouseout', event => {
+        const target = event.target.closest('[data-cover-bdt-url]');
+        if (!target || target.contains(event.relatedTarget)) return;
+        current = null;
+        tip.hidden = true;
+    });
+    window.addEventListener('scroll', () => { current = null; tip.hidden = true; }, { passive: true });
 }
 
 const AUTHOR_ALBUMS_SORT_COLUMNS = { title: 1, year: 2 };
