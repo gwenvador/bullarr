@@ -691,7 +691,8 @@ const CLIENT_REMOVE_ENDPOINTS = {
     qbittorrent: '/api/qbittorrent/remove',
     rtorrent: '/api/rtorrent/remove',
     deluge: '/api/deluge/remove',
-    amule: '/api/emule/remove'
+    amule: '/api/emule/remove',
+    shelfmark: '/api/shelfmark/remove'
 };
 
 async function deleteActiveDownload(clientKey, id, trackingId, button) {

@@ -139,6 +139,54 @@ def _deluge_status():
     return {'client': 'deluge', 'label': 'Deluge', 'error': None, 'items': items}
 
 
+def _shelfmark_status():
+    """File Shelfmark (GET /api/status) au format des autres clients. id = id de tâche
+    Shelfmark (le md5 Anna, voir shelfmark-download). Les tâches terminées sont renvoyées
+    à 100 % pour déclencher l'import ; erreurs et annulations sont omises, l'absence
+    répétée marque alors la ligne suivie en échec comme pour les autres clients."""
+    from blueprints.shelfmark.routes import load_shelfmark_config
+    from blueprints.shelfmark.client import (
+        queue_status, ShelfmarkError, ACTIVE_STATUSES, STATUS_LABELS, parse_size,
+    )
+
+    config = load_shelfmark_config()
+    if not config.get('enabled'):
+        return None
+    try:
+        status = queue_status(config)
+    except ShelfmarkError as e:
+        return {'client': 'shelfmark', 'label': 'Shelfmark', 'error': str(e)[:200], 'items': []}
+    except Exception:
+        return {'client': 'shelfmark', 'label': 'Shelfmark', 'error': 'Erreur interne', 'items': []}
+
+    items = []
+    for bucket in ACTIVE_STATUSES + ('complete',):
+        tasks = status.get(bucket) or {}
+        if not isinstance(tasks, dict):
+            continue
+        for task_id, task in tasks.items():
+            if not isinstance(task, dict):
+                continue
+            try:
+                progress = float(task.get('progress') or 0)
+            except (TypeError, ValueError):
+                progress = 0.0
+            # 100 % seulement une fois la tâche réellement terminée (post-traitement inclus).
+            progress = 100.0 if bucket == 'complete' else min(progress, 99.9)
+            size = parse_size(task.get('size')) or 0
+            items.append({
+                'id': str(task.get('id') or task_id),
+                'name': task.get('title') or '',
+                'progress': round(progress, 1),
+                'state': STATUS_LABELS.get(bucket, bucket),
+                'size_bytes': size,
+                'downloaded_bytes': round(size * progress / 100) if size else 0,
+                'speed_bytes_s': 0,
+                'eta_seconds': None,
+            })
+    return {'client': 'shelfmark', 'label': 'Shelfmark', 'error': None, 'items': items}
+
+
 # "> HASH nom_du_fichier" puis, sur la ligne suivante, "> [xx.x%] downloaded/total - État
 # - partfile - Priorité [Hi/Lo]" (voir `amulecmd -c "show dl"`, format texte fixe de
 # amulecmd - aMule n'expose pas d'API HTTP simple contrairement aux clients torrent
@@ -401,6 +449,7 @@ def activity_status():
         'rtorrent': _rtorrent_status,
         'deluge': _deluge_status,
         'amule': _amule_status,
+        'shelfmark': _shelfmark_status,
     }
 
     # "the db is filled when files are downloaded and put as imported once it is
@@ -727,12 +776,14 @@ def update_tracking_route():
 _CLIENT_STATUS_FNS = {
     'qbittorrent': _qbittorrent_status, 'rtorrent': _rtorrent_status,
     'deluge': _deluge_status, 'amule': _amule_status,
+    'shelfmark': _shelfmark_status,
 }
 _CLIENT_REMOVE_URLS = {
     'qbittorrent': 'http://127.0.0.1:5000/api/qbittorrent/remove',
     'rtorrent': 'http://127.0.0.1:5000/api/rtorrent/remove',
     'deluge': 'http://127.0.0.1:5000/api/deluge/remove',
     'amule': 'http://127.0.0.1:5000/api/emule/remove',
+    'shelfmark': 'http://127.0.0.1:5000/api/shelfmark/remove',
 }
 
 
@@ -752,7 +803,12 @@ def remove_pending_download_route():
     if pending_row and pending_row.get('client') in _CLIENT_STATUS_FNS:
         try:
             status = _CLIENT_STATUS_FNS[pending_row['client']]()
-            match = next((i for i in (status or {}).get('items', []) if _filenames_match(i['name'], pending_row['title'])), None)
+            status_items = (status or {}).get('items', [])
+            # Lien exact (client_item_id) d'abord, nom de fichier seulement à défaut.
+            linked_id = (pending_row.get('client_item_id') or '').lower()
+            match = next((i for i in status_items if linked_id and str(i.get('id') or '').lower() == linked_id), None)
+            if match is None:
+                match = next((i for i in status_items if _filenames_match(i['name'], pending_row['title'])), None)
             if match and match.get('id'):
                 resp = requests.post(_CLIENT_REMOVE_URLS[pending_row['client']], json={'id': match['id']}, timeout=15)
                 cancelled_at_client = resp.status_code == 200 and resp.json().get('success', False)

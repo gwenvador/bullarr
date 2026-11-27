@@ -28,7 +28,7 @@ async function downloadViaShelfmark(button, serializedResult) {
     try {
         const response = await fetch('/api/annas-archive/shelfmark-download', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({md5: result.md5, title: result.title || result.filename, size: result.size, info_url: result.info_url, series_id: result.series_id, volume_id: result.volume_id, volume_number: result.volume_number, force_replace: !!result.force_replace})
+            body: JSON.stringify({md5: result.md5, title: result.title || result.filename, size: result.size, size_label: result.size_label, format: result.format, info_url: result.info_url, series_id: result.series_id, volume_id: result.volume_id, volume_number: result.volume_number, force_replace: !!result.force_replace})
         });
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error || 'Échec Shelfmark');

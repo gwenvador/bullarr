@@ -601,12 +601,46 @@ class MissingVolumeSearcher:
             print(f"Erreur VK search: {e}")
             return []
 
+    def _search_annas_via_shelfmark(self, query: str):
+        """Releases Anna's Archive (BD) trouvées par Shelfmark, au format du scraper.
+        None quand Shelfmark est désactivé/non configuré ou en échec (repli scraper)."""
+        try:
+            from blueprints.shelfmark.routes import load_shelfmark_config
+            from blueprints.shelfmark.client import search_releases, parse_size, ShelfmarkError
+            config = load_shelfmark_config()
+            if not config.get('enabled'):
+                return None
+            releases = search_releases(config, query)
+        except ShelfmarkError as e:
+            print(f"Recherche Shelfmark en échec, repli sur le scraper : {e}")
+            return None
+        except Exception as e:
+            print(f"Erreur recherche Shelfmark: {e}")
+            return None
+        files = []
+        for release in releases:
+            md5 = str(release.get('source_id') or '').lower()
+            if not re.fullmatch(r'[a-f0-9]{32}', md5):
+                continue
+            info_url = release.get('info_url') or release.get('download_url')
+            files.append({
+                'title': release.get('title') or '', 'info_url': info_url,
+                'size': release.get('size_bytes') or parse_size(release.get('size')),
+                'size_label': release.get('size'), 'format': release.get('format'),
+                'md5': md5, 'partner_url': None,
+            })
+        return files[:30]
+
     def _search_annas_archive(self, title: str, volume_num: int, thread_id: int = None, label: str = None) -> List[Dict]:
-        """Recherche des BD publiques dans Anna's Archive (résultats HTML uniquement)."""
+        """Recherche des BD dans Anna's Archive : via Shelfmark quand il est activé (il
+        passe lui-même la protection DDoS-Guard), sinon par le scraper HTML direct."""
         try:
             from blueprints.annas_archive.scraper import search_annas_archive_raw
             from blueprints.library.scanner import LibraryScanner
-            files = search_annas_archive_raw(self._clean_series_name(title), limit=30)
+            query = self._clean_series_name(title)
+            files = self._search_annas_via_shelfmark(query)
+            if files is None:
+                files = search_annas_archive_raw(query, limit=30)
             results = []
             for item in files:
                 filename = item.get('title') or ''
@@ -615,7 +649,8 @@ class MissingVolumeSearcher:
                 results.append({
                     'source': 'annas_archive', 'title': filename, 'filename': filename,
                     'size': item.get('size'), 'info_url': item.get('info_url'),
-                    'md5': item.get('md5'),
+                    'md5': item.get('md5'), 'format': item.get('format'),
+                    'size_label': item.get('size_label'),
                     'download_url': item.get('partner_url'), 'link': item.get('info_url'),
                     'parsed_volume': self._parsed_volume_label(filename),
                     'resolution': self._resolution_label(filename),

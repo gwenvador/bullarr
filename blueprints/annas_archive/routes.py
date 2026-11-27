@@ -38,11 +38,11 @@ def annas_archive_test():
 
 @annas_archive_bp.route('/shelfmark-download', methods=['POST'])
 def shelfmark_download():
-    """Queue an Anna's Archive release in the configured Shelfmark instance."""
+    """Met une release Anna's Archive en file dans Shelfmark (session réutilisée)."""
     import re
-    import requests
+    from blueprints.shelfmark.client import ShelfmarkError, queue_release, parse_size
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     md5 = str(data.get('md5') or '').strip().lower()
     if not re.fullmatch(r'[a-f0-9]{32}', md5):
         return jsonify({'success': False, 'error': 'Identifiant Anna invalide'}), 400
@@ -51,11 +51,6 @@ def shelfmark_download():
     shelfmark = load_shelfmark_config()
     if not shelfmark.get('enabled', False):
         return jsonify({'success': False, 'error': 'Shelfmark est désactivé dans Configuration → Clients'}), 409
-    base_url = shelfmark.get('base_url', '').rstrip('/')
-    username = shelfmark.get('username', '')
-    password = shelfmark.get('password', '')
-    if not base_url or not username or not password:
-        return jsonify({'success': False, 'error': 'Shelfmark n’est pas configuré'}), 503
 
     def _history(success, message):
         try:
@@ -64,46 +59,33 @@ def shelfmark_download():
         except Exception as exc:
             print(f'Erreur historique Shelfmark: {exc}')
 
+    file_format = str(data.get('format') or 'cbz').strip().lower()[:10] or 'cbz'
     try:
-        with requests.Session() as session:
-            login = session.post(
-                f'{base_url}/api/auth/login',
-                json={'username': username, 'password': password, 'remember_me': True},
-                timeout=15,
-            )
-            if login.status_code >= 400:
-                _history(False, f'Connexion Shelfmark refusée (HTTP {login.status_code})')
-                return jsonify({'success': False, 'error': f'Connexion Shelfmark refusée (HTTP {login.status_code})'}), 502
-            queued = session.post(
-                f'{base_url}/api/releases/download',
-                json={
-                    'source': 'direct_download',
-                    'source_id': md5,
-                    'title': title,
-                    'format': data.get('format') or 'cbz',
-                    'size': data.get('size'),
-                    'source_url': data.get('info_url'),
-                    'content_type': 'ebook',
-                },
-                timeout=15,
-            )
-            if queued.status_code >= 400:
-                try:
-                    detail = queued.json().get('error')
-                except ValueError:
-                    detail = None
-                _history(False, detail or f'Shelfmark a refusé la release (HTTP {queued.status_code})')
-                return jsonify({'success': False, 'error': detail or f'Shelfmark a refusé la release (HTTP {queued.status_code})'}), 502
-            from blueprints.missing_monitor.downloader import mark_download_pending
-            tracking_id = mark_download_pending(
-                title, 'shelfmark',
-                series_id=data.get('series_id'), volume_id=data.get('volume_id'),
-                volume_number=data.get('volume_number'),
-                # "Remplacer quand même" - voir mark_download_pending (downloader.py).
-                force_replace=bool(data.get('force_replace'))
-            )
-            _history(True, 'Release envoyée à Shelfmark')
-            return jsonify({'success': True, 'status': 'queued', 'tracking_id': tracking_id})
-    except requests.RequestException as exc:
-        _history(False, f'Shelfmark inaccessible: {exc}')
-        return jsonify({'success': False, 'error': f'Shelfmark inaccessible: Erreur interne'}), 502
+        queue_release(shelfmark, {
+            'source': 'direct_download',
+            'source_id': md5,
+            'title': title,
+            'format': file_format,
+            'size': data.get('size_label') or data.get('size'),
+            'source_url': data.get('info_url'),
+            'content_type': 'ebook',
+        })
+    except ShelfmarkError as exc:
+        _history(False, str(exc))
+        return jsonify({'success': False, 'error': str(exc)}), 502
+
+    from blueprints.missing_monitor.downloader import mark_download_pending
+    size_bytes = data.get('size') if isinstance(data.get('size'), int) else parse_size(data.get('size_label'))
+    tracking_id = mark_download_pending(
+        title, 'shelfmark',
+        series_id=data.get('series_id'), volume_id=data.get('volume_id'),
+        volume_number=data.get('volume_number'),
+        bytes_total=size_bytes,
+        # id de tâche Shelfmark = md5 Anna : lien exact pour Activité (progression,
+        # annulation), sans comparaison de noms.
+        client_item_id=md5,
+        # "Remplacer quand même" - voir mark_download_pending (downloader.py).
+        force_replace=bool(data.get('force_replace'))
+    )
+    _history(True, 'Release envoyée à Shelfmark')
+    return jsonify({'success': True, 'status': 'queued', 'tracking_id': tracking_id})
