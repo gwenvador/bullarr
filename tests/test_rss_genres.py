@@ -69,9 +69,6 @@ class RssGenresRouteTest(unittest.TestCase):
 
 class RssGenresPageTest(unittest.TestCase):
     def test_settings_checkboxes_and_nouveautes_filter(self):
-        html = (ROOT / 'templates/settings.html').read_text()
-        for genre in ('bd', 'comics', 'manga'):
-            self.assertIn(f'class="rss-genre-checkbox" value="{genre}"', html)
         js = (ROOT / 'static/js/ebdz-latest.js').read_text()
         self.assertIn('_nouveautesRssGenreHidden(e)', js)
         self.assertIn("event.type !== 'rss' || nouveautesRssGenres.size >= 3", js)

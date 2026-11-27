@@ -118,7 +118,7 @@ class LoginPageBehaviourTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('name="username"', html)
         self.assertIn('href="/login/redirect"', html)
-        self.assertIn('Se connecter avec le SSO', html)
+        self.assertIn('Se connecter avec Keycloak', html)
         self.assertIn('login-divider', html)
         self.assertNotIn('window.location.replace', html)
 
@@ -177,7 +177,7 @@ class LoginPageBehaviourTest(unittest.TestCase):
         self.assertTrue(response.headers['Location'].endswith('/login/redirect'))
         response, html = self.page('/login?noauto=1')
         self.assertEqual(response.status_code, 200)
-        self.assertIn('Se connecter avec le SSO', html)
+        self.assertIn('Se connecter avec Keycloak', html)
 
     def test_incomplete_oidc_still_offers_the_password_form(self):
         self.write_config(oidc_enabled=True, issuer='', client_id='')

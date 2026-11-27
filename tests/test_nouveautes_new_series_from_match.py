@@ -18,7 +18,7 @@ class NewSeriesFromMatchModalTest(unittest.TestCase):
         # Champ « Série » avec recherche, première entrée « ➕ Créer une nouvelle série », champ « Nom de la
         # nouvelle série » + bouton Bédéthèque, Annuler / Valider; fenêtre de recherche avec couvertures.
         for expected in ('Tapez pour rechercher une série...', "'➕ Créer une nouvelle série'", 'Nom de la nouvelle série',
-                         'Matcher sur Bédéthèque', '>Annuler</button>', '>Valider</button>',
+                         'Matcher sur Bédéthèque', '>Annuler</button>', ' Valider</button>',
                          'buildMatchModalBodyHtml(', 'loadBedethequeMatchCandidateCovers(', 'Matché Bédéthèque :'):
             self.assertIn(expected, self.script)
         self.assertNotIn('Créer la série et rattacher', self.script)
