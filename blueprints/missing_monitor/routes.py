@@ -127,7 +127,7 @@ def configure_library_monitor(library_id):
     """Configure la surveillance pour une bibliothèque"""
 
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         enabled = data.get('enabled', True)
 
         conn = get_db_connection()
@@ -222,7 +222,7 @@ def monitor_config():
 
     else:  # POST
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True) or {}
             config = load_monitor_config()
 
             # Mettre à jour les paramètres généraux
@@ -291,7 +291,7 @@ def configure_series_monitor(series_id):
     """Configure la surveillance pour une série spécifique"""
 
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
 
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -384,7 +384,7 @@ def search_volume():
     numéro (voir docs/sequences-technique.md, Limites connues)."""
 
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         title = data.get('title', '').strip()
         raw_volume_num = data.get('volume_num')
         volume_num = int(raw_volume_num) if raw_volume_num not in (None, '') else None
@@ -445,7 +445,7 @@ def trigger_download():
     """Envoie un téléchargement au client"""
 
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         link = data.get('link', '').strip()
         title = data.get('title', '').strip()
         volume_num = int(data.get('volume_num', 0))

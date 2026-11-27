@@ -39,7 +39,7 @@ def _qbittorrent_status():
         _qbittorrent_session_cache['base_url'] = base_url
 
     try:
-        response = session.get(f"{base_url}/api/v2/torrents/info", timeout=8, verify=False)
+        response = session.get(f"{base_url}/api/v2/torrents/info", timeout=8)
         if response.status_code in (401, 403):
             # Session expirée côté qBittorrent - reconnecter une seule fois avant d'abandonner
             _qbittorrent_session_cache['session'] = None
@@ -48,7 +48,7 @@ def _qbittorrent_status():
                 return {'client': 'qbittorrent', 'label': 'qBittorrent', 'error': error or 'Connexion impossible', 'items': []}
             _qbittorrent_session_cache['session'] = session
             _qbittorrent_session_cache['base_url'] = base_url
-            response = session.get(f"{base_url}/api/v2/torrents/info", timeout=8, verify=False)
+            response = session.get(f"{base_url}/api/v2/torrents/info", timeout=8)
         response.raise_for_status()
         torrents = response.json()
     except Exception as e:
@@ -597,7 +597,7 @@ def _qbittorrent_control(torrent_hash, action):
     }[action]
     for endpoint in endpoints:
         response = session.post(f"{base_url}/api/v2/torrents/{endpoint}",
-                                data={'hashes': torrent_hash}, timeout=10, verify=False)
+                                data={'hashes': torrent_hash}, timeout=10)
         if response.status_code == 200:
             return True, None
         if response.status_code == 409 and endpoint == 'topPrio':

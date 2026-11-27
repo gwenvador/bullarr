@@ -2318,6 +2318,7 @@ async function loadQbittorrentSettings() {
         document.getElementById('qbittorrentUrl').value = config.url || '';
         document.getElementById('qbittorrentPort').value = config.port || '';
         document.getElementById('qbittorrentUsername').value = config.username || '';
+        document.getElementById('qbittorrentInsecureTls').checked = config.verify_ssl === false;
         
         // Charger le mot de passe déchiffré
         if (config.password) {
@@ -2365,7 +2366,8 @@ async function saveQbittorrentSettings() {
         port: parseInt(document.getElementById('qbittorrentPort').value),
         username: document.getElementById('qbittorrentUsername').value.trim(),
         password: document.getElementById('qbittorrentPassword').value,
-        default_category: document.getElementById('qbittorrentDefaultCategory').value.trim()
+        default_category: document.getElementById('qbittorrentDefaultCategory').value.trim(),
+        verify_ssl: !document.getElementById('qbittorrentInsecureTls').checked
     };
 
     try {
@@ -2395,7 +2397,8 @@ async function testQbittorrentConnection() {
         url: document.getElementById('qbittorrentUrl').value.trim(),
         port: parseInt(document.getElementById('qbittorrentPort').value),
         username: document.getElementById('qbittorrentUsername').value.trim(),
-        password_decrypted: document.getElementById('qbittorrentPassword').value  // Texte clair du formulaire
+        password_decrypted: document.getElementById('qbittorrentPassword').value,  // Texte clair du formulaire
+        verify_ssl: !document.getElementById('qbittorrentInsecureTls').checked
     };
     
     // Vérifier que l'URL est remplie
@@ -2550,6 +2553,7 @@ async function loadDelugeSettings() {
         document.getElementById('delugeEnabled').checked = config.enabled;
         document.getElementById('delugeUrl').value = config.url || '';
         document.getElementById('delugePort').value = config.port || '';
+        document.getElementById('delugeInsecureTls').checked = config.verify_ssl === false;
 
         // Voir le commentaire équivalent dans loadSettings (aMule) - même correctif
         if (config.password) {
@@ -2565,7 +2569,8 @@ async function saveDelugeSettings() {
         enabled: document.getElementById('delugeEnabled').checked,
         url: document.getElementById('delugeUrl').value.trim(),
         port: parseInt(document.getElementById('delugePort').value),
-        password: document.getElementById('delugePassword').value
+        password: document.getElementById('delugePassword').value,
+        verify_ssl: !document.getElementById('delugeInsecureTls').checked
     };
 
     if (config.enabled && !config.url) {
@@ -2603,7 +2608,8 @@ async function testDelugeConnection() {
         enabled: true,
         url: document.getElementById('delugeUrl').value.trim(),
         port: parseInt(document.getElementById('delugePort').value),
-        password_decrypted: document.getElementById('delugePassword').value
+        password_decrypted: document.getElementById('delugePassword').value,
+        verify_ssl: !document.getElementById('delugeInsecureTls').checked
     };
 
     if (!config.url) {

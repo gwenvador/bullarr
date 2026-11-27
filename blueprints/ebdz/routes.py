@@ -124,7 +124,7 @@ def ebdz_config():
     
     else:  # POST
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True) or {}
             config = load_ebdz_config()
             
             config['username'] = data.get('username', '').strip()
@@ -269,7 +269,7 @@ def auto_scrape_config():
     
     else:  # POST
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True) or {}
             config = load_ebdz_config()
             
             # Mettre à jour la configuration

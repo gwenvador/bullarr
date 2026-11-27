@@ -11,8 +11,9 @@ class SeriesVotesTest(unittest.TestCase):
 
     def _subquery(self):
         source = (ROOT / 'blueprints/library/routes.py').read_text()
-        match = re.search(r"\(SELECT COALESCE\(SUM\(CASE WHEN json_valid.*?\) AS total_votes", source, re.S)
-        self.assertIsNotNone(match, 'sous-requête total_votes introuvable dans la liste de la bibliothèque')
+        # Agrégat de la jointure groupée « vs » (une passe sur les tomes de la bibliothèque).
+        match = re.search(r"SUM\(CASE WHEN json_valid\(v\.comicinfo\).*?END\) AS total_votes", source, re.S)
+        self.assertIsNotNone(match, 'agrégat total_votes introuvable dans la liste de la bibliothèque')
         return match.group(0)
 
     def test_sums_votes_of_every_volume_and_ignores_bad_json(self):
@@ -27,7 +28,9 @@ class SeriesVotesTest(unittest.TestCase):
                 (2, '{"title": "x"}'),
                 (3, 'pas du json'), (3, '{"communityratingcount": 5}');
         ''')
-        rows = dict(conn.execute(f'SELECT s.id, {self._subquery()} FROM series s'))
+        # COALESCE(vs.total_votes, 0) : comme la requête de la liste, qui l'applique au-dessus.
+        expr = self._subquery().rsplit(' AS total_votes', 1)[0]
+        rows = dict(conn.execute(f'SELECT v.series_id, COALESCE({expr}, 0) FROM volumes v GROUP BY v.series_id'))
         self.assertEqual(rows, {1: 150, 2: 0, 3: 5})
 
     def test_library_table_has_a_sortable_votes_column(self):

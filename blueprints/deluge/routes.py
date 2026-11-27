@@ -11,6 +11,7 @@ from flask import request, jsonify, current_app
 from . import deluge_bp
 import os
 import requests
+from network_safety import tls_verify
 from encryption import decrypt, load_encrypted_json_config, save_encrypted_json_config
 
 
@@ -54,7 +55,7 @@ def _deluge_rpc(session, base_url, method, params=None):
         response = session.post(
             f"{base_url}/json",
             json={'method': method, 'params': params or [], 'id': 1},
-            timeout=10, verify=False
+            timeout=10
         )
     except requests.exceptions.Timeout:
         raise DelugeError('⏱️ Timeout - impossible de se connecter à Deluge')
@@ -86,6 +87,7 @@ def _deluge_login(config):
         raise DelugeError('Mot de passe manquant')
 
     session = requests.Session()
+    session.verify = tls_verify(config)
     ok = _deluge_rpc(session, base_url, 'auth.login', [password])
     if not ok:
         raise DelugeError('❌ Mot de passe incorrect')
@@ -106,17 +108,19 @@ def deluge_config():
             'enabled': config.get('enabled', False),
             'url': config.get('url', '') if has_saved_config else '',
             'port': config.get('port') if has_saved_config else None,
-            'password': '****' if config.get('password_decrypted') else ''
+            'password': '****' if config.get('password_decrypted') else '',
+            'verify_ssl': tls_verify(config)
         })
 
     else:  # POST
         try:
-            new_config = request.get_json()
+            new_config = request.get_json(silent=True) or {}
             config = load_deluge_config()
 
             config['enabled'] = new_config.get('enabled', False)
             config['url'] = new_config.get('url', '').strip()
             config['port'] = new_config.get('port') or ''
+            config['verify_ssl'] = new_config.get('verify_ssl', True) is not False
 
             new_password = new_config.get('password', '')
             if new_password and new_password != '****':
@@ -135,7 +139,7 @@ def deluge_config():
 def test_deluge_connection():
     """Teste la connexion à Deluge (auth.login + web.connected)"""
     try:
-        post_config = request.get_json() if request.method == 'POST' and request.get_json() else None
+        post_config = request.get_json(silent=True) if request.method == 'POST' and request.get_json(silent=True) else None
         config = post_config if post_config else load_deluge_config()
 
         if not post_config and not config.get('enabled', False):
@@ -178,7 +182,7 @@ def add_torrent():
         if not config.get('enabled', False):
             return jsonify({'success': False, 'error': 'Deluge n\'est pas activé'}), 400
 
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         torrent_url = data.get('torrent_url') or data.get('url')
         if not torrent_url:
             return jsonify({'success': False, 'error': 'URL du torrent manquante'}), 400

@@ -112,6 +112,19 @@ _import_file_validity_cache = {}
 # simplement "pas encore vérifié" (validation_error=None) plutôt que faussement corrompu.
 _import_file_size_history = {}
 
+# Ces deux dicts sont lus et modifiés par les 8 threads gunicorn (scans d'import, re-test) :
+# verrou pour éviter « dictionary changed size during iteration » pendant une purge, et
+# plafond (les plus anciennes entrées partent d'abord) si un répertoire d'import énorme
+# n'est jamais rescanné.
+_import_cache_lock = threading.Lock()
+_IMPORT_CACHE_MAX = 5000
+
+
+def _cap_import_cache(cache):
+    # Appelé verrou tenu.
+    while len(cache) > _IMPORT_CACHE_MAX:
+        cache.pop(next(iter(cache)))
+
 
 def _check_import_file_validity_cached(filepath, fmt):
     try:
@@ -124,16 +137,20 @@ def _check_import_file_validity_cached(filepath, fmt):
         mtime = os.path.getmtime(filepath)
     except OSError:
         mtime = None
-    previous_size = _import_file_size_history.get(filepath)
-    _import_file_size_history[filepath] = (size, mtime)
-    if previous_size != (size, mtime):
-        return None
     cache_key = (filepath, size, mtime)
-    if cache_key in _import_file_validity_cache:
-        return _import_file_validity_cache[cache_key]
+    with _import_cache_lock:
+        previous_size = _import_file_size_history.pop(filepath, None)
+        _import_file_size_history[filepath] = (size, mtime)
+        _cap_import_cache(_import_file_size_history)
+        if previous_size != (size, mtime):
+            return None
+        if cache_key in _import_file_validity_cache:
+            return _import_file_validity_cache[cache_key]
     from blueprints.settings.routes import _check_volume_file_validity
-    error = _check_volume_file_validity(filepath, fmt)
-    _import_file_validity_cache[cache_key] = error
+    error = _check_volume_file_validity(filepath, fmt)   # hors verrou : peut prendre des secondes
+    with _import_cache_lock:
+        _import_file_validity_cache[cache_key] = error
+        _cap_import_cache(_import_file_validity_cache)
     return error
 
 # Un pack copié par le réseau (Syncthing, NFS, ...) arrive fichier par fichier, parfois
@@ -764,7 +781,7 @@ def libraries():
     
     else:  # POST
         # Créer une nouvelle bibliothèque
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         name = data.get('name')
         path = data.get('path')
         description = data.get('description', '')
@@ -972,6 +989,35 @@ def _get_owned_volumes(cursor, series_id):
     return owned_volumes, owned_has_unnumbered
 
 
+def _ebdz_rows_matching_terms(ebdz_cursor, normalized_terms, active_and=''):
+    """Lignes ed2k_links (volume, thread_url, thread_id, thread_title) dont le titre ou le
+    nom de fichier normalisé contient l'un des termes, dans l'ordre de la table.
+
+    Index FTS5 trigramme (ed2k_links_fts, colonnes déjà normalisées à l'écriture) pour les
+    termes de 3 caractères ou plus ; instr() sur ces mêmes colonnes pour un terme plus court.
+    Même résultat que `term in titre or term in fichier` sur toute la table, sans la charger.
+    Renvoie None si un terme est vide (il correspondrait à toutes les lignes)."""
+    terms = list(dict.fromkeys(normalized_terms))
+    if any(not term for term in terms):
+        return None
+    clauses, params = [], []
+    fts_terms = [t for t in terms if len(t) >= 3]
+    if fts_terms:
+        clauses.append('e.id IN (SELECT rowid FROM ed2k_links_fts WHERE ed2k_links_fts MATCH ?)')
+        params.append(' OR '.join('"' + t.replace('"', '""') + '"' for t in fts_terms))
+    for term in terms:
+        if len(term) < 3:
+            clauses.append('(instr(e.thread_title_normalized, ?) > 0 OR instr(e.filename_normalized, ?) > 0)')
+            params.extend([term, term])
+    if not clauses:
+        return []
+    ebdz_cursor.execute(
+        'SELECT e.volume, e.thread_url, e.thread_id, e.thread_title FROM ed2k_links e WHERE ('
+        + ' OR '.join(clauses) + ')' + active_and.replace(' removed_at', ' e.removed_at')
+        + ' ORDER BY e.id', params)
+    return ebdz_cursor.fetchall()
+
+
 def _bulk_ebdz_autodetect(library_id):
     """Version optimisée de la détection EBDZ automatique par titre (voir
     _ebdz_enrich_series) pour TOUTES les séries non matchées d'une bibliothèque en une
@@ -1011,15 +1057,8 @@ def _bulk_ebdz_autodetect(library_id):
         conn.close()
         return
 
-    from blueprints.ebdz.removed import active_where
-    ebdz_cursor.execute('SELECT volume, thread_url, thread_id, thread_title, filename FROM ed2k_links' + active_where(ebdz_cursor))
-    # (volume, thread_url, thread_id, thread_title, norm_title, norm_filename)
-    normalized_rows = [
-        (volume, thread_url, thread_id, thread_title,
-         normalize_search_text(thread_title or ''), normalize_search_text(filename or ''))
-        for volume, thread_url, thread_id, thread_title, filename in ebdz_cursor.fetchall()
-    ]
-    ebdz_conn.close()
+    from blueprints.ebdz.removed import active_and
+    active_filter = active_and(ebdz_cursor)
 
     for series_row in unmatched:
         series_id = series_row['id']
@@ -1031,10 +1070,12 @@ def _bulk_ebdz_autodetect(library_id):
         # complet - même point d'entrée unique que le reste de l'app pour cette logique.
         normalized_terms = [normalize_search_text(term) for term in ebdz_title_variants(series_title)]
 
-        matching_rows = [
-            row for row in normalized_rows
-            if any(term in row[4] or term in row[5] for term in normalized_terms)
-        ]
+        # Index FTS plutôt qu'un parcours Python de toute la table pour chaque série.
+        matching_rows = _ebdz_rows_matching_terms(ebdz_cursor, normalized_terms, active_filter)
+        if matching_rows is None:
+            matching_rows = ebdz_cursor.execute(
+                'SELECT volume, thread_url, thread_id, thread_title FROM ed2k_links e WHERE 1=1'
+                + active_filter.replace(' removed_at', ' e.removed_at') + ' ORDER BY e.id').fetchall()
         distinct_thread_ids = {row[2] for row in matching_rows if row[2] is not None}
 
         if len(distinct_thread_ids) == 1:
@@ -1061,6 +1102,7 @@ def _bulk_ebdz_autodetect(library_id):
                 WHERE id = ?
             ''', (series_id,))
 
+    ebdz_conn.close()
     conn.commit()
     conn.close()
 
@@ -2933,13 +2975,30 @@ def _series_last_change_dates(cursor):
     return {row[0]: row[1] for row in cursor.fetchall()}
 
 
+_library_series_schema_ready = set()
+
+
+def _ensure_library_series_schema(conn):
+    """Tables/colonnes lues par la liste des séries (upscaled_volumes, tailles de page) :
+    vérifiées une fois par fichier de base et par process, plus à chaque chargement."""
+    from .scanner import _database_identity
+    identity = _database_identity(current_app.config['DATABASE'])
+    if identity is not None and identity in _library_series_schema_ready:
+        return
+    from .upscale_volume import ensure_table as _ensure_upscale_tables
+    from .page_size import ensure_columns as _ensure_page_size_columns
+    _ensure_upscale_tables(conn)
+    _ensure_page_size_columns(conn)
+    if identity is not None:
+        _library_series_schema_ready.add(identity)
+
+
 @library_bp.route('/api/library/<int:library_id>/series')
 def get_library_series(library_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        from .upscale_volume import ensure_table as _ensure_upscale_tables
-        _ensure_upscale_tables(conn)   # table upscaled_volumes lue par la requête des séries
+        _ensure_library_series_schema(conn)
 
         if request.args.get('view') == 'import':
             # Import n'utilise que ces champs pour les listes de séries et le lien
@@ -2961,8 +3020,9 @@ def get_library_series(library_id):
         progress_sql, progress_params, _, komga_only = current_progress_source()
         # Avancement local : tout tome avec fichier compte ; Komga : seulement les tomes rattachés.
         progress_scope = 'v.komga_book_id IS NOT NULL AND ' if komga_only else ''
-        from .page_size import ensure_columns as _ensure_page_size_columns
-        _ensure_page_size_columns(conn)
+        # Statistiques des tomes : une seule passe groupée sur les tomes de la bibliothèque
+        # (vs) au lieu de 10 sous-requêtes corrélées par série.
+        owned = "v.filepath IS NOT NULL AND COALESCE(v.filesystem_present, 1) = 1"
         cursor.execute(f'''
             SELECT s.id, s.title, s.path, s.total_volumes, s.missing_volumes, s.has_parts, s.last_scanned, s.added_at,
                    s.ebdz_volumes_count, s.ebdz_missing_volumes, s.ebdz_checked_at, s.ebdz_thread_url,
@@ -2971,35 +3031,24 @@ def get_library_series(library_id):
                    s.komga_cover_path,
                    s.bedetheque_url, s.bedetheque_cover_path, s.bedetheque_total_volumes, s.bedetheque_status,
                    s.bedetheque_editeurs, s.bedetheque_origin, s.bedetheque_language,
-                   (SELECT COALESCE(SUM(v.file_size), 0) FROM volumes v
-                     WHERE v.series_id = s.id AND v.filepath IS NOT NULL AND v.filepath != ''
-                       AND COALESCE(v.filesystem_present, 1) = 1) AS total_size,
-                (SELECT COALESCE(SUM(CASE WHEN json_valid(v.comicinfo)
-                                          THEN CAST(json_extract(v.comicinfo, '$.communityratingcount') AS INTEGER)
-                                          ELSE 0 END), 0)
-                   FROM volumes v WHERE v.series_id = s.id) AS total_votes,
+                   COALESCE(vs.total_size, 0) AS total_size,
+                   COALESCE(vs.total_votes, 0) AS total_votes,
                    s.local_cover_path, s.local_summary, s.local_genre, s.local_author, s.is_oneshot,
                    COALESCE(NULLIF(TRIM(s.manual_genre), ''), NULLIF(TRIM(s.bedetheque_genre), ''),
                             NULLIF(TRIM(s.local_genre), '')) AS genre,
                    CAST(COALESCE(s.manual_year_start, s.bedetheque_year_start, s.local_year) AS TEXT) AS year,
                    s.volumes_without_metadata, s.oneshot_is_integral,
-                   (SELECT MIN(MAX(v.page_width, v.page_height)) FROM volumes v
-                     WHERE v.series_id = s.id AND v.filepath IS NOT NULL AND v.page_width > 0) AS min_page_side,
-                   (SELECT COUNT(*) FROM volumes v WHERE v.series_id = s.id AND v.filepath IS NOT NULL
-                     AND v.page_width > 0 AND MAX(v.page_width, v.page_height) <= {_low_def_side()}) AS low_def_volumes,
-                   (SELECT COUNT(*) FROM upscaled_volumes u JOIN volumes v ON v.id = u.volume_id
-                     WHERE v.series_id = s.id AND v.filepath IS NOT NULL
-                       AND (u.file_size IS NULL OR v.file_size = u.file_size)) AS upscaled_volumes,
+                   vs.min_page_side,
+                   COALESCE(vs.low_def_volumes, 0) AS low_def_volumes,
+                   COALESCE(up.upscaled_volumes, 0) AS upscaled_volumes,
                    s.tags, s.to_read_later, s.is_favorite,
                    s.manual_complete_override, s.bedetheque_complete, s.bedetheque_complete_reason,
                    s.filesystem_state, s.filesystem_checked_at, s.filesystem_missing_count, s.filesystem_verification_error,
-                   (SELECT COUNT(*) FROM volumes v WHERE v.series_id = s.id AND v.filepath IS NOT NULL AND COALESCE(v.filesystem_present, 1) = 1
-                     AND v.is_integral = 0 AND v.is_hs = 0 AND v.is_episode = 0 AND v.is_special = 0) AS owned_tomes,
-                   (SELECT COUNT(*) FROM volumes v WHERE v.series_id = s.id AND v.filepath IS NOT NULL AND COALESCE(v.filesystem_present, 1) = 1 AND v.is_integral = 1) AS owned_integrals,
-                   (SELECT COUNT(*) FROM volumes v WHERE v.series_id = s.id AND v.filepath IS NOT NULL AND COALESCE(v.filesystem_present, 1) = 1 AND v.is_hs = 1) AS owned_hs,
-                   (SELECT COUNT(*) FROM volumes v WHERE v.series_id = s.id AND v.filepath IS NOT NULL AND COALESCE(v.filesystem_present, 1) = 1 AND v.is_episode = 1) AS owned_episodes,
-                   (SELECT COUNT(*) FROM volumes v WHERE v.series_id = s.id AND v.filepath IS NOT NULL AND COALESCE(v.filesystem_present, 1) = 1
-                     AND v.is_special = 1 AND v.is_integral = 0 AND v.is_hs = 0 AND v.is_episode = 0) AS owned_specials,
+                   COALESCE(vs.owned_tomes, 0) AS owned_tomes,
+                   COALESCE(vs.owned_integrals, 0) AS owned_integrals,
+                   COALESCE(vs.owned_hs, 0) AS owned_hs,
+                   COALESCE(vs.owned_episodes, 0) AS owned_episodes,
+                   COALESCE(vs.owned_specials, 0) AS owned_specials,
                    u.name AS universe_name,
                    COALESCE(rp.book_count, 0) AS komga_book_count,
                    COALESCE(rp.read_count, 0) AS komga_read_count,
@@ -3022,9 +3071,37 @@ def get_library_series(library_id):
                 WHERE {progress_scope}v.filepath IS NOT NULL
                 GROUP BY v.series_id
             ) rp ON rp.series_id = s.id
+            LEFT JOIN (
+                SELECT v.series_id,
+                       SUM(CASE WHEN {owned} AND v.filepath != '' THEN v.file_size END) AS total_size,
+                       SUM(CASE WHEN json_valid(v.comicinfo)
+                                THEN CAST(json_extract(v.comicinfo, '$.communityratingcount') AS INTEGER)
+                                ELSE 0 END) AS total_votes,
+                       MIN(CASE WHEN v.filepath IS NOT NULL AND v.page_width > 0
+                                THEN MAX(v.page_width, v.page_height) END) AS min_page_side,
+                       SUM(CASE WHEN v.filepath IS NOT NULL AND v.page_width > 0
+                                 AND MAX(v.page_width, v.page_height) <= {_low_def_side()} THEN 1 ELSE 0 END) AS low_def_volumes,
+                       SUM(CASE WHEN {owned} AND v.is_integral = 0 AND v.is_hs = 0
+                                 AND v.is_episode = 0 AND v.is_special = 0 THEN 1 ELSE 0 END) AS owned_tomes,
+                       SUM(CASE WHEN {owned} AND v.is_integral = 1 THEN 1 ELSE 0 END) AS owned_integrals,
+                       SUM(CASE WHEN {owned} AND v.is_hs = 1 THEN 1 ELSE 0 END) AS owned_hs,
+                       SUM(CASE WHEN {owned} AND v.is_episode = 1 THEN 1 ELSE 0 END) AS owned_episodes,
+                       SUM(CASE WHEN {owned} AND v.is_special = 1 AND v.is_integral = 0
+                                 AND v.is_hs = 0 AND v.is_episode = 0 THEN 1 ELSE 0 END) AS owned_specials
+                FROM volumes v
+                WHERE v.series_id IN (SELECT id FROM series WHERE library_id = ?)
+                GROUP BY v.series_id
+            ) vs ON vs.series_id = s.id
+            LEFT JOIN (
+                SELECT v.series_id, COUNT(*) AS upscaled_volumes
+                FROM upscaled_volumes u JOIN volumes v ON v.id = u.volume_id
+                WHERE v.filepath IS NOT NULL AND (u.file_size IS NULL OR v.file_size = u.file_size)
+                  AND v.series_id IN (SELECT id FROM series WHERE library_id = ?)
+                GROUP BY v.series_id
+            ) up ON up.series_id = s.id
             WHERE s.library_id = ?
             ORDER BY s.title
-        ''', (*progress_params, library_id))
+        ''', (*progress_params, library_id, library_id, library_id))
 
         series_rows = cursor.fetchall()
         try:
@@ -3065,9 +3142,6 @@ def get_library_series(library_id):
                 'komga_matched_title': row['komga_matched_title'],
                 'komga_url': row['komga_url'],
                 'komga_cover_path': row['komga_cover_path'],
-                'bedetheque_url': row['bedetheque_url'],
-                'bedetheque_cover_path': row['bedetheque_cover_path'],
-                'bedetheque_total_volumes': row['bedetheque_total_volumes'],
                 'bedetheque_editeurs': row['bedetheque_editeurs'],
                 'bedetheque_origin': row['bedetheque_origin'],
                 'bedetheque_language': row['bedetheque_language'],
@@ -6538,12 +6612,13 @@ def scan_import_directory():
         # tout fichier encore surveillé - ne garder que les clés dont le filepath est
         # toujours présent dans files_found suffit à le maintenir auto-purgé.
         still_present = {f['filepath'] for f in files_found}
-        for cache_key in [k for k in _import_file_validity_cache if k[0] not in still_present]:
-            del _import_file_validity_cache[cache_key]
-        # Même purge pour _import_file_size_history (voir son commentaire) - un fichier
-        # importé/supprimé n'a plus besoin d'y garder la taille de son dernier scan.
-        for path in [p for p in _import_file_size_history if p not in still_present]:
-            del _import_file_size_history[path]
+        with _import_cache_lock:
+            for cache_key in [k for k in _import_file_validity_cache if k[0] not in still_present]:
+                del _import_file_validity_cache[cache_key]
+            # Même purge pour _import_file_size_history (voir son commentaire) - un fichier
+            # importé/supprimé n'a plus besoin d'y garder la taille de son dernier scan.
+            for path in [p for p in _import_file_size_history if p not in still_present]:
+                del _import_file_size_history[path]
 
         return jsonify({
             'success': True,
@@ -7779,17 +7854,21 @@ def rescan_import_file_route():
     library_import_scheduler._failure_last_at.pop(filepath, None)
     library_import_scheduler._file_size_history.pop(filepath, None)
 
-    _import_file_size_history.pop(filepath, None)
-    for key in [key for key in list(_import_file_validity_cache.keys()) if key[0] == filepath]:
-        _import_file_validity_cache.pop(key, None)
+    with _import_cache_lock:
+        _import_file_size_history.pop(filepath, None)
+        for key in [key for key in list(_import_file_validity_cache.keys()) if key[0] == filepath]:
+            _import_file_validity_cache.pop(key, None)
 
     from blueprints.settings.routes import _check_volume_file_validity
     parsed = LibraryScanner().parse_filename(os.path.basename(filepath))
     error = _check_volume_file_validity(safe_filepath, parsed.get('format'))
     current_size = os.path.getsize(safe_filepath)
     current_mtime = os.path.getmtime(safe_filepath)
-    _import_file_size_history[filepath] = (current_size, current_mtime)
-    _import_file_validity_cache[(filepath, current_size, current_mtime)] = error
+    with _import_cache_lock:
+        _import_file_size_history[filepath] = (current_size, current_mtime)
+        _import_file_validity_cache[(filepath, current_size, current_mtime)] = error
+        _cap_import_cache(_import_file_size_history)
+        _cap_import_cache(_import_file_validity_cache)
 
     return jsonify({'success': True, 'valid': error is None, 'error': error})
 
@@ -9178,7 +9257,7 @@ def manage_series_tags(series_id):
     
     elif request.method == 'PUT':
         # Mettre à jour les tags
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         tags = data.get('tags', [])
         
         # Valider que c'est une liste de strings
@@ -10510,7 +10589,7 @@ def import_config():
         return jsonify(config)
     
     else:  # POST
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         config = load_library_import_config()
         
         # Mettre à jour les champs

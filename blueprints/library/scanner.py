@@ -178,12 +178,36 @@ def _is_page_name(name):
     return name.lower().endswith(IMAGE_EXTENSIONS) and not name.startswith('__MACOSX') and '/__MACOSX/' not in name
 
 
+# Bases dont le schéma a déjà été vérifié par ce process. LibraryScanner() est créé
+# ~30 fois dans les routes, parfois juste pour parse_filename : init_database (PRAGMA +
+# CREATE TABLE IF NOT EXISTS + colonnes) ne tourne qu'une fois par fichier de base.
+# Identité = chemin réel + inode : une base supprimée puis recréée est revérifiée.
+_initialized_databases = set()
+_initialized_databases_lock = threading.Lock()
+
+
+def _database_identity(db_path):
+    try:
+        st = os.stat(db_path)
+    except (OSError, TypeError, ValueError):
+        return None
+    return (os.path.realpath(db_path), st.st_dev, st.st_ino)
+
+
 class LibraryScanner:
     def __init__(self, db_path=None):
         if db_path is None:
             db_path = current_app.config['DATABASE']
         self.db_path = db_path
-        self.init_database()
+        identity = _database_identity(db_path)
+        with _initialized_databases_lock:
+            already = identity is not None and identity in _initialized_databases
+        if not already:
+            self.init_database()
+            identity = _database_identity(db_path)
+            if identity is not None:
+                with _initialized_databases_lock:
+                    _initialized_databases.add(identity)
 
     def init_database(self):
         """Initialise la base de données"""

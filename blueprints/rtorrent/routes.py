@@ -92,7 +92,7 @@ def rtorrent_config():
 
     else:  # POST
         try:
-            new_config = request.get_json()
+            new_config = request.get_json(silent=True) or {}
             config = load_rtorrent_config()
 
             config['enabled'] = new_config.get('enabled', False)
@@ -118,7 +118,7 @@ def rtorrent_config():
 def test_rtorrent_connection():
     """Teste la connexion à rTorrent (appel XML-RPC system.client_version)"""
     try:
-        post_config = request.get_json() if request.method == 'POST' and request.get_json() else None
+        post_config = request.get_json(silent=True) if request.method == 'POST' and request.get_json(silent=True) else None
         config = post_config if post_config else load_rtorrent_config()
 
         if not post_config and not config.get('enabled', False):
@@ -159,7 +159,7 @@ def add_torrent():
         if not config.get('enabled', False):
             return jsonify({'success': False, 'error': 'rTorrent n\'est pas activé'}), 400
 
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         torrent_url = data.get('torrent_url') or data.get('url')
         if not torrent_url:
             return jsonify({'success': False, 'error': 'URL du torrent manquante'}), 400

@@ -599,7 +599,7 @@ def oidc_config():
 
     else:  # POST
         try:
-            new_config = request.get_json()
+            new_config = request.get_json(silent=True) or {}
             config = load_oidc_config()
 
             mode = new_config.get('mode', 'none')

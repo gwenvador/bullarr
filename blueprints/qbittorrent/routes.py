@@ -14,7 +14,7 @@ import re
 import unicodedata
 from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urljoin, urlparse
 from encryption import decrypt, load_encrypted_json_config, save_encrypted_json_config
-from network_safety import safe_external_get
+from network_safety import safe_external_get, tls_verify
 from error_utils import error_message
 
 
@@ -76,7 +76,7 @@ def _download_torrent_bytes(url, source):
 
     # Le seul hôte privé autorisé est celui configuré par l'administrateur. Ne pas
     # suivre automatiquement une redirection Prowlarr vers une autre destination.
-    with requests.get(prowlarr_url, timeout=30, verify=False, stream=True, allow_redirects=False) as response:
+    with requests.get(prowlarr_url, timeout=30, stream=True, allow_redirects=False) as response:
         if response.is_redirect:
             destination = urljoin(prowlarr_url, response.headers.get('Location') or '')
             redirected = safe_external_get(destination, timeout=30, max_bytes=_MAX_TORRENT_BYTES)
@@ -112,7 +112,7 @@ def download_prowlarr_torrent_file():
     # réponse, 400). Nom ASCII de repli + nom complet encodé (RFC 6266 / 5987).
     ascii_name = unicodedata.normalize('NFKD', name.translate(_LIGATURES)).encode('ascii', 'ignore').decode().strip(' ._') or 'release'
     try:
-        with requests.get(prowlarr_url, timeout=30, verify=False, stream=True, allow_redirects=False) as response:
+        with requests.get(prowlarr_url, timeout=30, stream=True, allow_redirects=False) as response:
             location = response.headers.get('Location') or ''
             if response.is_redirect and location.startswith('magnet:'):
                 return redirect(location)
@@ -161,12 +161,13 @@ def qbittorrent_config():
             'port': config.get('port') if has_saved_config else None,
             'username': config.get('username', '') if has_saved_config else '',
             'password': '****' if config.get('password_decrypted') else '',
-            'default_category': config.get('default_category', '') if has_saved_config else ''
+            'default_category': config.get('default_category', '') if has_saved_config else '',
+            'verify_ssl': tls_verify(config)
         })
 
     else:  # POST
         try:
-            new_config = request.get_json()
+            new_config = request.get_json(silent=True) or {}
             config = load_qbittorrent_config()
 
             config['enabled'] = new_config.get('enabled', False)
@@ -174,6 +175,7 @@ def qbittorrent_config():
             config['port'] = new_config.get('port') or ''
             config['username'] = new_config.get('username', '').strip()
             config['default_category'] = new_config.get('default_category', '').strip()
+            config['verify_ssl'] = new_config.get('verify_ssl', True) is not False
 
             # Mettre à jour le mot de passe seulement s'il a changé - '****' signifie
             # "inchangé" (valeur masquée renvoyée par le GET ci-dessus, voir EBDZ/Komga/
@@ -196,7 +198,7 @@ def test_qbittorrent_connection():
     """Teste la connexion à qBittorrent"""
     try:
         # Utiliser la config du POST si fournie, sinon charger la config sauvegardée
-        post_config = request.get_json() if request.method == 'POST' and request.get_json() else None
+        post_config = request.get_json(silent=True) if request.method == 'POST' and request.get_json(silent=True) else None
 
         if post_config:
             # Utiliser la configuration temporaire du formulaire pour le test
@@ -219,13 +221,13 @@ def test_qbittorrent_connection():
 
         api_url = f"{base_url}/api/v2/app/webuiVersion"
 
-        response = session.get(api_url, timeout=5, verify=False)
+        response = session.get(api_url, timeout=5)
 
         # Si 404 sur webuiVersion, essayer d'autres endpoints
         if response.status_code == 404:
             # Essayer /api/v2/app/preferences (indique si auth marche)
             api_url_alt = f"{base_url}/api/v2/app/preferences"
-            response = session.get(api_url_alt, timeout=5, verify=False)
+            response = session.get(api_url_alt, timeout=5)
 
             if response.status_code == 200:
                 return jsonify({
@@ -241,7 +243,8 @@ def test_qbittorrent_connection():
             })
         elif response.status_code == 403:
             no_auth_session = requests.Session()
-            no_auth_response = no_auth_session.get(api_url, timeout=5, verify=False)
+            no_auth_session.verify = tls_verify(config)
+            no_auth_response = no_auth_session.get(api_url, timeout=5)
 
             if no_auth_response.status_code == 200:
                 # C'était un problème d'identifiant
@@ -315,7 +318,7 @@ def get_categories_and_tags():
         # Récupérer les catégories
         try:
             cat_url = f"{base_url}/api/v2/torrents/categories"
-            cat_response = session.get(cat_url, timeout=5, verify=False)
+            cat_response = session.get(cat_url, timeout=5)
 
             if cat_response.status_code == 200:
                 cat_data = cat_response.json()
@@ -330,7 +333,7 @@ def get_categories_and_tags():
         # Récupérer les tags
         try:
             tag_url = f"{base_url}/api/v2/tags"
-            tag_response = session.get(tag_url, timeout=5, verify=False)
+            tag_response = session.get(tag_url, timeout=5)
 
             if tag_response.status_code == 200:
                 tags = tag_response.json()
@@ -384,6 +387,7 @@ def create_qbittorrent_session(config, for_test=False):
             base_url = f"{url}:{port}"
 
         session = requests.Session()
+        session.verify = tls_verify(config)
 
         username = config.get('username', '').strip()
 
@@ -410,7 +414,7 @@ def create_qbittorrent_session(config, for_test=False):
             try:
                 login_response = session.post(login_url,
                     data={'username': username, 'password': password},
-                    timeout=5, verify=False)
+                    timeout=5)
 
                 # "== 200" à lui seul rejetait à tort un login pourtant réussi: certaines
                 # installations qBittorrent (selon version/proxy inverse devant) renvoient
@@ -453,7 +457,7 @@ def get_qbittorrent_torrent_file_count(client_item_id):
         if error or not session:
             return None
         response = session.get(f"{base_url}/api/v2/torrents/files",
-                               params={'hash': client_item_id}, timeout=8, verify=False)
+                               params={'hash': client_item_id}, timeout=8)
         response.raise_for_status()
         files = response.json()
         return len(files) if isinstance(files, list) and files else None
@@ -477,7 +481,7 @@ def get_qbittorrent_torrent_files(client_item_id):
         if error or not session:
             return None
         response = session.get(f"{base_url}/api/v2/torrents/files",
-                               params={'hash': client_item_id}, timeout=8, verify=False)
+                               params={'hash': client_item_id}, timeout=8)
         response.raise_for_status()
         files = response.json()
         if not isinstance(files, list) or not files:
@@ -524,7 +528,7 @@ def get_qbittorrent_torrent_names(hashes):
             return {}
         response = session.get(
             f"{base_url}/api/v2/torrents/info",
-            params={'hashes': '|'.join(hashes)}, timeout=8, verify=False
+            params={'hashes': '|'.join(hashes)}, timeout=8
         )
         response.raise_for_status()
         names = {t['hash'].lower(): t['name'] for t in response.json() if t.get('hash') and t.get('name')}
@@ -573,7 +577,7 @@ def remove_torrent():
         response = session.post(
             f"{base_url}/api/v2/torrents/delete",
             data={'hashes': torrent_hash, 'deleteFiles': 'true'},
-            timeout=10, verify=False
+            timeout=10
         )
         if response.status_code != 200:
             return jsonify({'success': False, 'error': f'HTTP {response.status_code}'}), 500
@@ -598,7 +602,7 @@ def add_torrent():
         if not config.get('enabled', False):
             return jsonify({'success': False, 'error': 'qBittorrent n\'est pas activé'}), 400
 
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         torrent_url = data.get('torrent_url') or data.get('url')
 
         if not torrent_url:
@@ -714,10 +718,10 @@ def add_torrent():
         try:
             if files_to_send:
                 # Envoyer le fichier binaire avec les paramètres en data
-                response = session.post(api_url, data=data_payload, files=files_to_send, timeout=10, verify=False)
+                response = session.post(api_url, data=data_payload, files=files_to_send, timeout=10)
             else:
                 # Envoyer comme URL (magnet)
-                response = session.post(api_url, data=data_payload, timeout=10, verify=False)
+                response = session.post(api_url, data=data_payload, timeout=10)
             # « envoie à qbittorrent ça marche pas » : le proxy nginx devant certains qBittorrent
             # hébergés (appbox) refuse tout envoi de plus de ~8 Ko par un 405 « Not Allowed »,
             # avant même qBittorrent - un .torrent d'intégrale dépasse souvent cette taille.
@@ -728,7 +732,7 @@ def add_torrent():
                 if magnet:
                     print(f"[qBittorrent Add] fichier refusé (HTTP {response.status_code}), envoi en magnet",
                           file=sys.stderr)
-                    response = session.post(api_url, data={**data_payload, 'urls': magnet}, timeout=10, verify=False)
+                    response = session.post(api_url, data={**data_payload, 'urls': magnet}, timeout=10)
         finally:
             # Fermer et supprimer le fichier temporaire
             if files_to_send and torrent_file_path:
@@ -758,7 +762,7 @@ def add_torrent():
                     try:
                         check = session.get(
                             f"{base_url}/api/v2/torrents/info",
-                            params={'hashes': computed_client_item_id}, timeout=8, verify=False
+                            params={'hashes': computed_client_item_id}, timeout=8
                         )
                         check.raise_for_status()
                         if any(t.get('hash', '').lower() == computed_client_item_id for t in check.json()):

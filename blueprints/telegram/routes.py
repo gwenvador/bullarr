@@ -149,7 +149,7 @@ def telegram_config():
 
     else:  # POST
         try:
-            new_config = request.get_json()
+            new_config = request.get_json(silent=True) or {}
             config = load_telegram_config()
 
             config['enabled'] = new_config.get('enabled', False)

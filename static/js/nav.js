@@ -1,3 +1,15 @@
+// Rafraîchissement périodique des badges de navigation, en pause quand l'onglet est caché
+// (un onglet oublié en arrière-plan interrogeait le serveur toutes les 30-60 s). Au retour
+// sur l'onglet, un rafraîchissement immédiat si le dernier date de plus d'un intervalle.
+function pollWhileVisible(fn, intervalMs) {
+    let lastRun = Date.now();
+    const run = () => { lastRun = Date.now(); fn(); };
+    setInterval(() => { if (!document.hidden) run(); }, intervalMs);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && Date.now() - lastRun >= intervalMs) run();
+    });
+}
+
 // Attach the per-session CSRF token to same-origin writes from every page.
 (function installCsrfFetch() {
     const originalFetch = window.fetch.bind(window);
@@ -1097,7 +1109,7 @@ function initManualReviewBadge() {
     }
     refresh();
     window.refreshReviewBadge = refresh;
-    setInterval(refresh, 30000);
+    pollWhileVisible(refresh, 30000);
 }
 
 // ===== Badge utilisateur SSO/OIDC + lien de déconnexion, injecté dans l'en-tête de
@@ -1196,7 +1208,7 @@ function initImportBadge(navLinks) {
     window.refreshImportBadge = refreshImportBadge;
     document.addEventListener('import-state-confirmed', refreshImportBadge);
     refreshImportBadge();
-    setInterval(refreshImportBadge, 60000);
+    pollWhileVisible(refreshImportBadge, 60000);
 }
 
 // ===== Badge de nouveautés EBDZ/Telegram non vues sur le lien "Nouveautés" de la
@@ -1246,7 +1258,7 @@ function initNouveautesBadge(navLinks) {
     }
 
     refreshNouveautesBadge();
-    setInterval(refreshNouveautesBadge, 60000);
+    pollWhileVisible(refreshNouveautesBadge, 60000);
 }
 
 // Repli de la sidebar en mode icônes seules (desktop uniquement), état retenu d'une

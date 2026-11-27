@@ -1,23 +1,26 @@
 """
 Module de chiffrement pour les données sensibles
 """
+import base64
 import os
 import json
+import tempfile
 import threading
 from cryptography.fernet import Fernet
 
 # Fichier où stocker la clé de chiffrement
-ENCRYPTION_KEY_FILE = './data/.encryption_key'
+# Chemin absolu (dossier data/ à côté de ce module, comme Config.DATA_DIR) : './data/...'
+# dépendait du répertoire courant au lancement.
+ENCRYPTION_KEY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', '.encryption_key')
 
 
 def ensure_encryption_key():
     """Assure qu'une clé de chiffrement existe, la crée sinon"""
-    os.makedirs('./data', exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(ENCRYPTION_KEY_FILE)), exist_ok=True)
     
     if not os.path.exists(ENCRYPTION_KEY_FILE):
         key = Fernet.generate_key()
-        with open(ENCRYPTION_KEY_FILE, 'wb') as f:
-            f.write(key)
+        _atomic_write(ENCRYPTION_KEY_FILE, key)
         # Cette clé déchiffre tous les identifiants stockés (Komga/EBDZ/Prowlarr/aMule/
         # qBittorrent) - restreinte au seul propriétaire, pas world-readable par défaut
         os.chmod(ENCRYPTION_KEY_FILE, 0o600)
@@ -30,6 +33,38 @@ def ensure_encryption_key():
 # Revue de code : la clé était relue sur disque (et le Fernet reconstruit) à chaque
 # chiffrement/déchiffrement, donc à chaque requête via enforce_login. Gardés en mémoire,
 # rechargés seulement si le fichier change (inode, date, taille).
+def _atomic_write(path, data):
+    """Écrit `data` (bytes) dans `path` sans fenêtre où le fichier serait tronqué ou lisible
+    par d'autres : fichier temporaire créé en 0600 dans le même dossier, puis os.replace."""
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix='.tmp-', suffix=os.path.basename(path))
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def looks_encrypted(value):
+    """Vrai si `value` a la forme d'un jeton Fernet (version 0x80 + horodatage + IV + HMAC),
+    déchiffrable ou non avec la clé actuelle."""
+    if not isinstance(value, str) or len(value) < 80:
+        return False
+    try:
+        raw = base64.urlsafe_b64decode(value.encode('ascii'))
+    except (ValueError, UnicodeEncodeError):
+        return False
+    return len(raw) >= 57 and raw[0] == 0x80 and (len(raw) - 57) % 16 == 0
+
+
 _key_cache_lock = threading.Lock()
 _key_cache = {'stamp': None, 'key': None, 'cipher': None}
 
@@ -119,15 +154,17 @@ def save_encrypted_json_config(config_file, config, secret_field='password', cli
         decrypted_field = f'{secret_field}_decrypted'
 
         if config_to_save.get(secret_field) or config_to_save.get(decrypted_field):
-            secret_to_encrypt = config_to_save.get(decrypted_field) or config_to_save.get(secret_field)
-            if secret_to_encrypt:
-                config_to_save[secret_field] = encrypt(secret_to_encrypt)
+            if config_to_save.get(decrypted_field):
+                config_to_save[secret_field] = encrypt(config_to_save[decrypted_field])
+            elif not looks_encrypted(config_to_save.get(secret_field)):
+                # Valeur en clair passée directement dans le champ secret.
+                config_to_save[secret_field] = encrypt(config_to_save[secret_field])
+            # Sinon déjà chiffré (déchiffrement en échec, clé changée…) : gardé tel quel,
+            # le rechiffrer le rendrait définitivement illisible.
             if decrypted_field in config_to_save:
                 del config_to_save[decrypted_field]
 
-        with open(config_file, 'w') as f:
-            json.dump(config_to_save, f, indent=4)
-        os.chmod(config_file, 0o600)
+        _atomic_write(config_file, json.dumps(config_to_save, indent=4).encode('utf-8'))
         return True
     except Exception as e:
         label = f" {client_label}" if client_label else ""

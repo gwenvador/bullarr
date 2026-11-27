@@ -854,7 +854,7 @@ def enrich_series(series_id):
     _align_title_and_start_metadata_write, déjà utilisé en scope "série uniquement" par
     update_metadata_series pour la même raison).
     """
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
 
     if not data:
         return jsonify({'error': 'Corps de requête JSON requis'}), 400

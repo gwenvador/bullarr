@@ -57,7 +57,7 @@ def emule_config():
     
     else:  # POST
         try:
-            new_config = request.get_json()
+            new_config = request.get_json(silent=True) or {}
             config = load_emule_config()
 
             config['enabled'] = new_config.get('enabled', False)
@@ -119,7 +119,7 @@ def add_to_emule():
     if not config['enabled']:
         return jsonify({'success': False, 'error': 'aMule non activé'}), 400
 
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     link = data.get('link')
 
     if not _validate_ed2k_link(link):

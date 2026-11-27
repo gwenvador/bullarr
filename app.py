@@ -25,6 +25,11 @@ def create_app(config_name='default'):
     # url_for(..., _external=True) uses the public HTTPS scheme/host for OIDC.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
+    # Connexions SQLite restées ouvertes après une exception : fermées en fin de requête
+    # (voir db_request_guard.py).
+    from db_request_guard import install as install_sqlite_request_guard
+    install_sqlite_request_guard(app)
+
     # "why telegram download is still stucked" - identifiant unique de CE démarrage du
     # process (voir active_downloads.process_instance_id, config.py/downloader.py): une
     # ligne posée par un démarrage précédent (rebuild du conteneur) a forcément perdu son
@@ -230,14 +235,23 @@ def create_app(config_name='default'):
     # ajouté en `?v=` sur un lien/script force une URL différente à chaque modification
     # réelle du fichier - un cache, quel qu'il soit, n'a alors plus le choix de resservir
     # l'ancienne version puisque ce n'est plus littéralement la même URL.
+    # static/ est copié dans l'image (pas monté) : les dates ne changent qu'avec un nouveau
+    # conteneur, inutile de relire le disque pour chaque CSS/JS de chaque page. Relu à
+    # chaque fois en mode debug, où l'on modifie les fichiers à chaud.
+    asset_versions = {}
+
     @app.context_processor
     def inject_asset_version():
         def asset_version(filename):
+            if not app.debug and filename in asset_versions:
+                return asset_versions[filename]
             path = os.path.join(app.static_folder, filename)
             try:
-                return int(os.path.getmtime(path))
+                version = int(os.path.getmtime(path))
             except OSError:
                 return 0
+            asset_versions[filename] = version
+            return version
         try:
             from blueprints.auth.roles import current_role
             user_role = current_role()

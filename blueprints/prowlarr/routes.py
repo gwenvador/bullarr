@@ -30,7 +30,7 @@ def prowlarr_config():
     
     else:  # POST
         try:
-            new_config = request.get_json()
+            new_config = request.get_json(silent=True) or {}
             config = load_prowlarr_config()
 
             config['enabled'] = new_config.get('enabled', False)
@@ -289,7 +289,7 @@ def prowlarr_indexers():
     
     else:  # POST - Sauvegarder la sélection
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True) or {}
             selected_indexers = data.get('selected_indexers', [])
             selected_categories = data.get('selected_categories', {})  # Format: {indexer_id: [cat_ids]}
             rss_indexers = data.get('rss_indexers', [])

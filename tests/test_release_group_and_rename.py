@@ -36,6 +36,7 @@ class StoredFormatReleaserCleanupTest(unittest.TestCase):
             conn.commit()
             conn.close()
             scanner_module._FORMAT_RELEASER_CLEANED.discard(db_path)
+            scanner_module._initialized_databases.clear()  # init_database une fois par base
             LibraryScanner(db_path)
             conn = sqlite3.connect(db_path)
             groups = dict(conn.execute('SELECT id, release_group FROM volumes').fetchall())

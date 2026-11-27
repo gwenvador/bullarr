@@ -133,3 +133,10 @@ def safe_external_get(url, *, session=None, timeout=30, max_bytes=None, max_redi
         return response
 
     raise ValueError('Too many redirects')
+
+
+def tls_verify(config):
+    """Vérification du certificat HTTPS d'un client (qBittorrent, Deluge) : active par
+    défaut, coupée seulement si l'administrateur a coché « certificat auto-signé »
+    (verify_ssl = False dans la config)."""
+    return (config or {}).get('verify_ssl', True) is not False
