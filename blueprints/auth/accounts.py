@@ -17,7 +17,7 @@ import time
 from flask import current_app
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .roles import ROLE_ADMIN, ROLES, _connect
+from .roles import ROLE_ADMIN, ROLES, _connect, auth_cached, invalidate_auth_cache
 
 USERNAME_RE = re.compile(r'^[A-Za-z0-9._@-]{2,64}$')
 MIN_PASSWORD_LENGTH = 8
@@ -54,6 +54,7 @@ def migrate_legacy_account(config):
                 password_hash = COALESCE(users.password_hash, excluded.password_hash)''',
             (local_key(username), username, password_hash))
         conn.commit()
+        invalidate_auth_cache()
     finally:
         conn.close()
     config.pop('username', None)
@@ -110,6 +111,7 @@ def create_local_account(username, password, name=None, email=None, role=ROLE_AD
             (local_key(username), (name or '').strip() or username, (email or '').strip() or None,
              generate_password_hash(password), role, status))
         conn.commit()
+        invalidate_auth_cache()
     finally:
         conn.close()
     return local_key(username)
@@ -139,6 +141,7 @@ def approve_account(key, role='reader'):
         changed = conn.execute('UPDATE users SET status = NULL, role_override = ? WHERE user_key = ? AND status = ?',
                                (role, key, STATUS_PENDING)).rowcount
         conn.commit()
+        invalidate_auth_cache()
     finally:
         conn.close()
     return bool(changed)
@@ -175,6 +178,7 @@ def update_account(key, name=None, email=None, password=None):
         assignments = ', '.join(f'{column} = ?' for column in fields)
         conn.execute(f'UPDATE users SET {assignments} WHERE user_key = ?', (*fields.values(), key))
         conn.commit()
+        invalidate_auth_cache()
     finally:
         conn.close()
     if password:
@@ -190,6 +194,7 @@ def delete_account(key):
         deleted = conn.execute('DELETE FROM users WHERE user_key = ?', (key,)).rowcount
         conn.execute('DELETE FROM user_reading_lists WHERE user_key = ?', (key,))
         conn.commit()
+        invalidate_auth_cache()
     finally:
         conn.close()
     if deleted:
@@ -203,21 +208,34 @@ def revoke_sessions(key):
     try:
         conn.execute('INSERT OR REPLACE INTO revoked_users (user_key, revoked_at) VALUES (?, ?)', (key, time.time()))
         conn.commit()
+        invalidate_auth_cache()
     finally:
         conn.close()
+
+
+class _RevokedLookupFailed(Exception):
+    pass
 
 
 def session_revoked(key, login_at):
     if not key or not _has_database():
         return False
-    conn = _connect()
+
+    def load():
+        conn = _connect()
+        try:
+            row = conn.execute('SELECT revoked_at FROM revoked_users WHERE user_key = ?', (key,)).fetchone()
+        except Exception as error:
+            raise _RevokedLookupFailed() from error
+        finally:
+            conn.close()
+        return row['revoked_at'] if row else None
+
     try:
-        row = conn.execute('SELECT revoked_at FROM revoked_users WHERE user_key = ?', (key,)).fetchone()
-    except Exception:
-        return False
-    finally:
-        conn.close()
-    return bool(row) and float(login_at or 0) < row['revoked_at']
+        revoked_at = auth_cached('revoked', key, load)
+    except _RevokedLookupFailed:
+        return False  # comme avant : une erreur de lecture n'est pas mise en cache
+    return revoked_at is not None and float(login_at or 0) < revoked_at
 
 
 def _api_key_hash(key):

@@ -13,6 +13,8 @@ Rôle d'un compte, par ordre de priorité :
    (comportement d'avant l'arrivée des rôles : personne n'est verrouillé dehors)."""
 import json
 import sqlite3
+import threading
+import time
 
 from flask import current_app, g, session
 
@@ -155,6 +157,41 @@ def _connect():
     return conn
 
 
+# Revue de code : enforce_login ouvrait SQLite deux fois par requête (révocation de session,
+# rôle du compte). Ces lectures sont gardées 30 s en mémoire ; toute écriture sur users /
+# revoked_users passe par invalidate_auth_cache() (un seul processus gunicorn, 8 threads :
+# l'effet est immédiat). Le compteur de génération évite de remettre en cache une valeur
+# lue juste avant une écriture concurrente.
+_AUTH_CACHE_TTL = 30.0
+_auth_cache_lock = threading.Lock()
+_auth_cache = {}
+_auth_cache_generation = 0
+
+
+def invalidate_auth_cache():
+    global _auth_cache_generation
+    with _auth_cache_lock:
+        _auth_cache.clear()
+        _auth_cache_generation += 1
+
+
+def auth_cached(kind, key, loader):
+    cache_key = (kind, current_app.config.get('DATABASE'), key)
+    now = time.monotonic()
+    with _auth_cache_lock:
+        hit = _auth_cache.get(cache_key)
+        if hit and hit[0] > now:
+            return hit[1]
+        generation = _auth_cache_generation
+    value = loader()
+    with _auth_cache_lock:
+        if generation == _auth_cache_generation:
+            if len(_auth_cache) > 5000:
+                _auth_cache.clear()
+            _auth_cache[cache_key] = (now + _AUTH_CACHE_TTL, value)
+    return value
+
+
 def user_key(user):
     if not user:
         return None
@@ -195,6 +232,7 @@ def record_login(user):
         conn.commit()
     finally:
         conn.close()
+        invalidate_auth_cache()
 
 
 def computed_role(groups, admin_group):
@@ -211,12 +249,15 @@ def role_for_user(user, config):
         return ROLE_ADMIN
     row = None
     if current_app.config.get('DATABASE'):  # absente de certaines apps de test minimales
-        conn = _connect()
-        try:
-            row = conn.execute('SELECT role_override, groups_json FROM users WHERE user_key = ?',
-                               (user_key(user),)).fetchone()
-        finally:
-            conn.close()
+        def load():
+            conn = _connect()
+            try:
+                found = conn.execute('SELECT role_override, groups_json FROM users WHERE user_key = ?',
+                                     (user_key(user),)).fetchone()
+            finally:
+                conn.close()
+            return dict(found) if found else None
+        row = auth_cached('role', user_key(user), load)
     if row and row['role_override'] in ROLES:
         return row['role_override']
     if user.get('auth_method') == 'password':

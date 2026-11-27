@@ -21,6 +21,7 @@ from .config_store import (AUTH_MODES, LEGACY_AUTH_MODES, load_oidc_config, save
 )
 from . import accounts
 from .activity import log_activity, list_activity
+from .roles import invalidate_auth_cache
 from .roles import (request_user, ROLES, ROLE_READER, PARENTAL_PRESET, all_genres, computed_role, current_role, normalize_groups,
                     reader_allowed, reader_scope_allowed, record_login, user_key)
 
@@ -734,6 +735,7 @@ def _set_role(key, role):
     try:
         changed = conn.execute('UPDATE users SET role_override = ? WHERE user_key = ?', (role, key)).rowcount
         conn.commit()
+        invalidate_auth_cache()
     finally:
         conn.close()
     if not changed:
@@ -857,6 +859,7 @@ def set_user_access():
                               (_json.dumps(allowed) if allowed is not None else None,
                                _json.dumps(genres, ensure_ascii=False) if genres else None, key))
         conn.commit()
+        invalidate_auth_cache()
         changed = cursor.rowcount
     finally:
         conn.close()

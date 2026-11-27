@@ -3,6 +3,7 @@ Module de chiffrement pour les données sensibles
 """
 import os
 import json
+import threading
 from cryptography.fernet import Fernet
 
 # Fichier où stocker la clé de chiffrement
@@ -26,13 +27,39 @@ def ensure_encryption_key():
         print("✓ Clé de chiffrement existante trouvée")
 
 
+# Revue de code : la clé était relue sur disque (et le Fernet reconstruit) à chaque
+# chiffrement/déchiffrement, donc à chaque requête via enforce_login. Gardés en mémoire,
+# rechargés seulement si le fichier change (inode, date, taille).
+_key_cache_lock = threading.Lock()
+_key_cache = {'stamp': None, 'key': None, 'cipher': None}
+
+
+def _key_file_stamp():
+    st = os.stat(ENCRYPTION_KEY_FILE)
+    return (os.path.abspath(ENCRYPTION_KEY_FILE), st.st_ino, st.st_mtime_ns, st.st_size)
+
+
 def load_encryption_key():
     """Charge la clé de chiffrement"""
     if not os.path.exists(ENCRYPTION_KEY_FILE):
         raise FileNotFoundError(f"Clé de chiffrement non trouvée. Exécutez ensure_encryption_key()")
-    
+    stamp = _key_file_stamp()
+    with _key_cache_lock:
+        if _key_cache['stamp'] == stamp:
+            return _key_cache['key']
     with open(ENCRYPTION_KEY_FILE, 'rb') as f:
-        return f.read()
+        key = f.read()
+    with _key_cache_lock:
+        _key_cache.update(stamp=stamp, key=key, cipher=Fernet(key))
+    return key
+
+
+def _cipher():
+    key = load_encryption_key()
+    with _key_cache_lock:
+        if _key_cache['key'] == key and _key_cache['cipher'] is not None:
+            return _key_cache['cipher']
+    return Fernet(key)
 
 
 def encrypt(plaintext):
@@ -40,8 +67,7 @@ def encrypt(plaintext):
     if not plaintext:
         return None
     
-    key = load_encryption_key()
-    cipher = Fernet(key)
+    cipher = _cipher()
     encrypted = cipher.encrypt(plaintext.encode())
     return encrypted.decode()
 
@@ -52,8 +78,7 @@ def decrypt(ciphertext):
         return None
 
     try:
-        key = load_encryption_key()
-        cipher = Fernet(key)
+        cipher = _cipher()
         decrypted = cipher.decrypt(ciphertext.encode())
         return decrypted.decode()
     except Exception as e:

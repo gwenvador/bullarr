@@ -1,10 +1,12 @@
 """
 Chargement/sauvegarde de la configuration SSO / OIDC (partagé entre routes.py et le client OAuth)
 """
+import copy
 import json
 import os
 import secrets
 import tempfile
+import threading
 from flask import current_app
 from encryption import encrypt, decrypt
 
@@ -15,10 +17,44 @@ AUTH_MODES = {'none', 'auth'}
 LEGACY_AUTH_MODES = {'password': (False, True), 'oidc': (True, False), 'both': (True, True)}
 
 
+# Revue de code : enforce_login relisait et déchiffrait ce fichier à chaque requête (images
+# comprises). La config traitée est gardée en mémoire et rechargée dès que le fichier change
+# (inode/date/taille - save_oidc_config remplace le fichier, et vide aussi ce cache).
+# Une copie est rendue à chaque appel : les appelants peuvent la modifier sans risque.
+_oidc_cache_lock = threading.Lock()
+_oidc_cache = {}
+
+
+def _oidc_file_stamp(config_file):
+    try:
+        st = os.stat(config_file)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def invalidate_oidc_config_cache():
+    with _oidc_cache_lock:
+        _oidc_cache.clear()
+
+
 def load_oidc_config():
     """Charge la configuration OIDC"""
     config_file = current_app.config['OIDC_CONFIG_FILE']
+    stamp = _oidc_file_stamp(config_file)
+    if stamp is not None:
+        with _oidc_cache_lock:
+            hit = _oidc_cache.get(config_file)
+        if hit and hit[0] == stamp:
+            return copy.deepcopy(hit[1])
+    cfg = _read_oidc_config(config_file)
+    if stamp is not None and _oidc_file_stamp(config_file) == stamp:
+        with _oidc_cache_lock:
+            _oidc_cache[config_file] = (stamp, copy.deepcopy(cfg))
+    return cfg
 
+
+def _read_oidc_config(config_file):
     if os.path.exists(config_file):
         with open(config_file, 'r') as f:
             cfg = json.load(f)
@@ -95,6 +131,7 @@ def save_oidc_config(config):
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
+        invalidate_oidc_config_cache()
         return True
     except Exception as e:
         print(f"Erreur sauvegarde config OIDC : {e}")
