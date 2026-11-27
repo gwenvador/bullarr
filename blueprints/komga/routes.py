@@ -2,6 +2,7 @@
 Routes pour l'intégration Komga (serveur de bibliothèque BD)
 Documentation API: https://komga.org/docs/openapi/komga-api
 """
+import logging
 from error_utils import error_message
 from flask import request, jsonify
 from . import komga_bp
@@ -99,7 +100,8 @@ def test_komga_connection():
     except requests.exceptions.ConnectionError:
         return jsonify({'success': False, 'error': "Impossible de se connecter à Komga. Vérifiez l'URL."}), 500
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('komga/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500
 
 
 @komga_bp.route('/scan', methods=['POST'])
@@ -124,7 +126,8 @@ def scan_libraries():
     except KomgaError as e:
         return jsonify({'success': False, 'error': 'Erreur interne'}), 400
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('komga/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500
 
 
 @komga_bp.route('/read-progress/sync', methods=['POST'])

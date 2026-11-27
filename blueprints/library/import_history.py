@@ -1,6 +1,7 @@
 """
 Historique des imports de fichiers
 """
+import logging
 import sqlite3
 import json
 import os
@@ -379,7 +380,7 @@ def cleanup_stale_operations():
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -405,7 +406,7 @@ def log_import_operation(operation_id, operation_type, import_path, status='star
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -449,7 +450,7 @@ def log_import_file(operation_id, filename, source_path, destination_path, serie
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -537,7 +538,7 @@ def update_import_file(file_id, source_path, destination_path, series_title, act
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -568,7 +569,7 @@ def delete_import_file_row(file_id):
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -609,7 +610,7 @@ def update_import_operation(operation_id, status, imported_count, replaced_count
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -626,7 +627,7 @@ def delete_import_operation(operation_id):
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -666,7 +667,7 @@ def get_import_history(limit=50, series_id=None):
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -726,7 +727,7 @@ def get_operation_details(operation_id):
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -795,11 +796,12 @@ def undo_import_operation(operation_id):
                             if conn:
                                 try:
                                     conn.close()
-                                except:
+                                except Exception:
                                     pass
             except Exception as e:
+                logging.getLogger(__name__).warning('library/import_history: %r', e)
                 error_count += 1
-                errors.append(f"{file_record['filename']}: {'Erreur interne'}")
+                errors.append(f"{file_record['filename']}: Erreur interne")
         
         # Mettre à jour l'opération: 'undone' seulement si tous les fichiers ont pu être
         # déplacés - sinon 'undo_partial', pour ne pas afficher une annulation comme
@@ -818,7 +820,7 @@ def undo_import_operation(operation_id):
             if conn:
                 try:
                     conn.close()
-                except:
+                except Exception:
                     pass
         
         message = f"Annulation complétée: {undo_count} fichier(s) déplacé(s) vers {', '.join(undo_dirs.values())}"
@@ -884,7 +886,7 @@ def mark_import_file_manual(filepath, destination=None):
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -1000,7 +1002,7 @@ def get_manual_override_filepaths():
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -1103,7 +1105,7 @@ def release_import_files(operation_id):
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 
@@ -1130,7 +1132,7 @@ def get_in_progress_filepaths():
         if conn:
             try:
                 conn.close()
-            except:
+            except Exception:
                 pass
 
 

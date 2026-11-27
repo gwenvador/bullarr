@@ -713,6 +713,23 @@ class Config:
             )
         ''')
 
+        # Index des requêtes fréquentes (chargement d'une bibliothèque, suivi continu des
+        # téléchargements, historique d'une série, demandes d'un compte). Les tables créées
+        # ailleurs (action_history, book_requests) peuvent ne pas exister encore au premier
+        # démarrage : chaque index est tenté séparément.
+        for index_sql in (
+            'CREATE INDEX IF NOT EXISTS idx_series_library_id ON series(library_id)',
+            'CREATE INDEX IF NOT EXISTS idx_active_downloads_status ON active_downloads(status)',
+            'CREATE INDEX IF NOT EXISTS idx_active_downloads_client_item ON active_downloads(client, client_item_id)',
+            'CREATE INDEX IF NOT EXISTS idx_active_downloads_series_id ON active_downloads(series_id)',
+            'CREATE INDEX IF NOT EXISTS idx_action_history_series ON action_history(series_id, action_type, created_at)',
+            'CREATE INDEX IF NOT EXISTS idx_book_requests_user_status ON book_requests(user_key, status)',
+        ):
+            try:
+                cursor.execute(index_sql)
+            except sqlite3.OperationalError:
+                pass
+
         conn.commit()
 
 

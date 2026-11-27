@@ -427,7 +427,7 @@ def search_ed2k():
 
             conn.close()
         except Exception as e:
-            print(f"Erreur recherche ED2K: {'Erreur interne'}")
+            print(f"Erreur recherche ED2K: {e}")
 
         return jsonify({'results': all_results})
 
@@ -461,7 +461,7 @@ def search_prowlarr_api():
         })
 
     except Exception as e:
-        print(f"Erreur recherche Prowlarr: {'Erreur interne'}")
+        print(f"Erreur recherche Prowlarr: {e}")
         return jsonify({
             'success': False,
             'error': 'Erreur interne'

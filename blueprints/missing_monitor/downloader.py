@@ -1,6 +1,7 @@
 """
 Envoi automatique des téléchargements aux clients (qBittorrent, aMule)
 """
+import logging
 import os
 import re
 import sys
@@ -2144,7 +2145,8 @@ class MissingVolumeDownloader:
             return self.clients[client](torrent_link, title, volume_num, category, series_id, filename,
                                          source, source_link)
         except Exception as e:
-            return False, f"Erreur {client}: {'Erreur interne'}"
+            logging.getLogger(__name__).warning('missing_monitor/downloader: %r', e)
+            return False, f"Erreur {client}: Erreur interne"
     
     
     def _post_to_client(self, endpoint: str, payload: dict, client_key: str, client_label: str,
@@ -2183,8 +2185,9 @@ class MissingVolumeDownloader:
                 return False, msg
 
         except Exception as e:
-            msg = f"Erreur connexion {client_label}: {'Erreur interne'}"
-            print(f"[{client_label} Download] ❌ Exception: {'Erreur interne'}", file=sys.stderr)
+            logging.getLogger(__name__).warning('missing_monitor/downloader: %r', e)
+            msg = f"Erreur connexion {client_label}: Erreur interne"
+            print(f"[{client_label} Download] ❌ Exception: {e}", file=sys.stderr)
             return False, msg
 
     def _download_to_qbittorrent(self, torrent_link: str, title: str,

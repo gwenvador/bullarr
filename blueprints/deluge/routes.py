@@ -6,6 +6,7 @@ endpoint /json) - authentification par mot de passe seul (pas de nom d'utilisate
 contrairement aux autres clients: c'est le modèle d'auth propre à deluge-web) via
 auth.login, puis un cookie de session pour les appels suivants (core.add_torrent_url...).
 """
+import logging
 from flask import request, jsonify, current_app
 from . import deluge_bp
 import os
@@ -58,7 +59,8 @@ def _deluge_rpc(session, base_url, method, params=None):
     except requests.exceptions.Timeout:
         raise DelugeError('⏱️ Timeout - impossible de se connecter à Deluge')
     except requests.exceptions.ConnectionError as e:
-        raise DelugeError(f"🔌 Impossible de se connecter à Deluge: {'Erreur interne'[:120]}")
+        logging.getLogger(__name__).warning('deluge/routes: %r', e)
+        raise DelugeError("🔌 Impossible de se connecter à Deluge: Erreur interne")
 
     if response.status_code != 200:
         raise DelugeError(f"Erreur HTTP {response.status_code}")
@@ -162,7 +164,8 @@ def test_deluge_connection():
     except DelugeError as e:
         return jsonify({'success': False, 'error': 'Erreur interne'}), 400
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('deluge/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500
 
 
 @deluge_bp.route('/add', methods=['POST'])
@@ -210,7 +213,8 @@ def add_torrent():
     except DelugeError as e:
         return jsonify({'success': False, 'error': 'Erreur interne'}), 400
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('deluge/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500
 
 
 @deluge_bp.route('/remove', methods=['POST'])
@@ -235,4 +239,5 @@ def remove_torrent():
     except DelugeError as e:
         return jsonify({'success': False, 'error': 'Erreur interne'}), 400
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('deluge/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500

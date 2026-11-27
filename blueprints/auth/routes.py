@@ -3,6 +3,7 @@ Routes pour l'authentification SSO / OIDC
 Utilise Authlib pour la découverte OIDC (issuer/.well-known/openid-configuration),
 le PKCE et la validation du token d'identité — pas de JWT fait maison.
 """
+import logging
 from flask import request, jsonify, redirect, url_for, session, current_app, render_template, g
 from authlib.integrations.flask_client import OAuth
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -1195,7 +1196,8 @@ def test_oidc_discovery():
     except requests.exceptions.ConnectionError:
         return jsonify({'success': False, 'error': "Impossible de se connecter à l'issuer. Vérifiez l'URL."}), 500
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('auth/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500
 
 
 def _requested_scopes():

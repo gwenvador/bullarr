@@ -1,6 +1,7 @@
 """
 Routes pour l'intégration Prowlarr
 """
+import logging
 from flask import request, jsonify
 from . import prowlarr_bp
 import requests
@@ -98,9 +99,10 @@ def test_prowlarr_connection():
             'error': 'Impossible de se connecter à Prowlarr. Vérifiez l\'URL.'
         }), 500
     except Exception as e:
+        logging.getLogger(__name__).warning('prowlarr/routes: %r', e)
         return jsonify({
             'success': False,
-            'error': f"Erreur: {'Erreur interne'}"
+            'error': "Erreur interne"
         }), 500
 
 
@@ -133,7 +135,8 @@ def search_prowlarr():
     try:
         results = search_prowlarr_raw(query, volume_num=volume or None)
     except Exception as e:
-        return jsonify({'error': f'Erreur de recherche: {'Erreur interne'}'}), 500
+        logging.getLogger(__name__).warning('prowlarr/routes: %r', e)
+        return jsonify({'error': 'Erreur de recherche: Erreur interne'}), 500
 
     # search_prowlarr_raw avale ses propres erreurs réseau/HTTP (voir search.py, pensé
     # pour des appelants qui veulent juste "aucun résultat" en silence) et renvoie None -
@@ -278,9 +281,10 @@ def prowlarr_indexers():
                 'error': 'Impossible de se connecter à Prowlarr'
             }), 500
         except Exception as e:
+            logging.getLogger(__name__).warning('prowlarr/routes: %r', e)
             return jsonify({
                 'success': False,
-                'error': f'Erreur: {'Erreur interne'}'
+                'error': 'Erreur interne'
             }), 500
     
     else:  # POST - Sauvegarder la sélection

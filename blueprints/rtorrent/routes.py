@@ -8,6 +8,7 @@ une interface XML-RPC, généralement servie en HTTP via une passerelle devant s
 clients - varie selon comment l'utilisateur a exposé rTorrent (rutorrent utilise souvent
 "/RPC2" ou "/plugins/httprpc/action.php").
 """
+import logging
 from flask import request, jsonify, current_app
 from . import rtorrent_bp
 import os
@@ -140,9 +141,11 @@ def test_rtorrent_connection():
             return jsonify({'success': False, 'error': "❌ Accès refusé - vérifiez les identifiants"}), e.errcode
         return jsonify({'success': False, 'error': f"Erreur HTTP {e.errcode}: {e.errmsg}"}), 500
     except (ConnectionRefusedError, OSError) as e:
-        return jsonify({'success': False, 'error': f"🔌 Impossible de se connecter à rTorrent: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('rtorrent/routes: %r', e)
+        return jsonify({'success': False, 'error': "🔌 Impossible de se connecter à rTorrent: Erreur interne"}), 500
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('rtorrent/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500
 
 
 @rtorrent_bp.route('/add', methods=['POST'])
@@ -195,9 +198,11 @@ def add_torrent():
             return jsonify({'success': False, 'error': "Accès refusé - vérifiez les identifiants"}), e.errcode
         return jsonify({'success': False, 'error': f"Erreur HTTP {e.errcode}: {e.errmsg}"}), 500
     except (ConnectionRefusedError, OSError) as e:
-        return jsonify({'success': False, 'error': f"Impossible de se connecter à rTorrent: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('rtorrent/routes: %r', e)
+        return jsonify({'success': False, 'error': "Impossible de se connecter à rTorrent: Erreur interne"}), 500
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('rtorrent/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500
 
 
 @rtorrent_bp.route('/remove', methods=['POST'])
@@ -227,4 +232,5 @@ def remove_torrent():
     except (xmlrpc.client.Fault, xmlrpc.client.ProtocolError, OSError) as e:
         return jsonify({'success': False, 'error': 'Erreur interne'}), 500
     except Exception as e:
-        return jsonify({'success': False, 'error': f"Erreur: {'Erreur interne'}"}), 500
+        logging.getLogger(__name__).warning('rtorrent/routes: %r', e)
+        return jsonify({'success': False, 'error': "Erreur interne"}), 500

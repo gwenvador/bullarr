@@ -1,6 +1,7 @@
 """
 Routes pour l'intégration qBittorrent
 """
+import logging
 from flask import request, jsonify, current_app, redirect, Response
 from . import qbittorrent_bp
 import os
@@ -277,9 +278,10 @@ def test_qbittorrent_connection():
             'error': '🔌 Impossible de se connecter à qBittorrent. Vérifiez la configuration et que le service est accessible.'
         }), 500
     except Exception as e:
+        logging.getLogger(__name__).warning('qbittorrent/routes: %r', e)
         return jsonify({
             'success': False,
-            'error': f"Erreur: {'Erreur interne'}"
+            'error': "Erreur interne"
         }), 500
 
 
@@ -323,7 +325,7 @@ def get_categories_and_tags():
             # Best-effort: catégories laissées vides plutôt que de faire échouer toute
             # la route (les tags peuvent quand même être récupérés ci-dessous), aucune
             # autre trace de cet échec sinon.
-            print(f"[qBittorrent] Erreur récupération catégories: {'Erreur interne'}", file=sys.stderr)
+            print(f"[qBittorrent] Erreur récupération catégories: {e}", file=sys.stderr)
 
         # Récupérer les tags
         try:
@@ -336,7 +338,7 @@ def get_categories_and_tags():
                     tags = []
         except Exception as e:
             # Best-effort, voir commentaire sur les catégories ci-dessus.
-            print(f"[qBittorrent] Erreur récupération tags: {'Erreur interne'}", file=sys.stderr)
+            print(f"[qBittorrent] Erreur récupération tags: {e}", file=sys.stderr)
 
         return jsonify({
             'success': True,
@@ -345,9 +347,10 @@ def get_categories_and_tags():
         })
 
     except Exception as e:
+        logging.getLogger(__name__).warning('qbittorrent/routes: %r', e)
         return jsonify({
             'success': False,
-            'error': f"Erreur: {'Erreur interne'}",
+            'error': "Erreur interne",
             'categories': [],
             'tags': []
         }), 500
@@ -698,9 +701,10 @@ def add_torrent():
                     'error': 'Impossible de télécharger le torrent depuis Prowlarr/ED2K'
                 }), 500
             except Exception as e:
+                logging.getLogger(__name__).warning('qbittorrent/routes: %r', e)
                 return jsonify({
                     'success': False,
-                    'error': f"Erreur lors du téléchargement du torrent: {'Erreur interne'}"
+                    'error': "Erreur lors du téléchargement du torrent: Erreur interne"
                 }), 500
 
         # Convertir tous les paramètres en strings pour le form-data
@@ -735,7 +739,7 @@ def add_torrent():
                 except Exception as e:
                     # Best-effort: le fichier temporaire resterait juste orphelin sinon,
                     # aucune autre trace de cet échec.
-                    print(f"[qBittorrent Add] Erreur suppression fichier temp: {'Erreur interne'}", file=sys.stderr)
+                    print(f"[qBittorrent Add] Erreur suppression fichier temp: {e}", file=sys.stderr)
 
         if response.status_code in (200, 202):
             # qBittorrent's /add répond "Ok." (HTTP 200) même quand rien n'a été ajouté -
@@ -811,7 +815,8 @@ def add_torrent():
             'error': 'Impossible de se connecter à qBittorrent'
         }), 500
     except Exception as e:
+        logging.getLogger(__name__).warning('qbittorrent/routes: %r', e)
         return jsonify({
             'success': False,
-            'error': f"Erreur: {'Erreur interne'}"
+            'error': "Erreur interne"
         }), 500

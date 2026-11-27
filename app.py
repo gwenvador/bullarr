@@ -234,7 +234,8 @@ def create_app(config_name='default'):
             from blueprints.auth.roles import current_role
             user_role = current_role()
         except Exception:
-            user_role = 'admin'
+            # En cas d'erreur (base verrouillée…), on n'accorde jamais le rôle admin par défaut.
+            user_role = 'reader'
         return {'asset_version': asset_version, 'user_role': user_role,
                 'app_version': app.config.get('APP_VERSION', ''),
                 'source_url': app.config.get('SOURCE_URL', '')}

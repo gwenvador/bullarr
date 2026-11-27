@@ -7,6 +7,7 @@ il fournit juste la config (jeton de bot + chat_id) et send_telegram_notificatio
 appeler depuis un futur point d'accroche (fin de scrape EBDZ, volume manquant trouvé,
 import terminé...) quand ce sera demandé.
 """
+import logging
 from flask import request, jsonify, current_app
 from . import telegram_bp
 import json
@@ -126,7 +127,8 @@ def send_telegram_notification(message, bot_token=None, chat_id=None, photo_path
     except requests.exceptions.ConnectionError:
         return False, 'Impossible de contacter api.telegram.org'
     except Exception as e:
-        return False, f'Erreur: {'Erreur interne'}'
+        logging.getLogger(__name__).warning('telegram/routes: %r', e)
+        return False, 'Erreur interne'
 
 
 @telegram_bp.route('/config', methods=['GET', 'POST'])

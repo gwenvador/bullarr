@@ -42,7 +42,7 @@ def load_monitor_config():
     try:
         with open(config_file, 'r') as f:
             return json.load(f)
-    except:
+    except Exception:
         return get_default_monitor_config()
 
 
