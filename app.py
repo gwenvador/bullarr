@@ -153,6 +153,14 @@ def create_app(config_name='default'):
         from blueprints.telegram_channels.scraper import ensure_telegram_search_index
         ensure_telegram_search_index()
 
+        # Suppressions en cascade (voir db_cascade.py) : après la création de toutes les
+        # tables, pour que les déclencheurs couvrent chaque clé étrangère déclarée.
+        try:
+            from db_cascade import install_cascade_triggers
+            install_cascade_triggers(app.config['DATABASE'])
+        except Exception as error:
+            print(f"⚠️  Déclencheurs de suppression en cascade non installés : {error}")
+
         from blueprints.ebdz.routes import load_ebdz_config
         ebdz_config = load_ebdz_config()
         
