@@ -109,6 +109,7 @@ class SessionReuseTests(BaseShelfmarkTest):
         self.addCleanup(patcher.stop)
 
     def test_login_once_for_several_calls(self):
+        sm_client.clear_search_cache()
         config = load_shelfmark_config()
         sm_client.search_releases(config, 'blacksad')
         sm_client.queue_status(config)
@@ -198,6 +199,46 @@ class SearcherTests(BaseShelfmarkTest):
         searcher = MissingVolumeSearcher.__new__(MissingVolumeSearcher)
         with mock.patch.object(sm_client, 'search_releases', side_effect=sm_client.ShelfmarkError('down')):
             self.assertIsNone(searcher._search_annas_via_shelfmark('blacksad'))
+
+
+class SearchCacheTests(unittest.TestCase):
+    def setUp(self):
+        sm_client.clear_search_cache()
+        self.addCleanup(sm_client.clear_search_cache)
+
+    def test_same_query_hits_shelfmark_once(self):
+        calls = []
+        def fake(config, query, content):
+            calls.append(query)
+            return [{'source_id': 'a' * 32}]
+        with mock.patch.object(sm_client, '_search_releases_uncached', side_effect=fake):
+            first = sm_client.search_releases({'base_url': 'http://sm.test'}, 'Thorgal')
+            second = sm_client.search_releases({'base_url': 'http://sm.test'}, '  thorgal ')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(first, second)
+
+    def test_errors_are_not_cached(self):
+        with mock.patch.object(sm_client, '_search_releases_uncached', side_effect=sm_client.ShelfmarkError('down')):
+            with self.assertRaises(sm_client.ShelfmarkError):
+                sm_client.search_releases({}, 'x')
+        with mock.patch.object(sm_client, '_search_releases_uncached', return_value=[]) as m:
+            self.assertEqual(sm_client.search_releases({}, 'x'), [])
+            self.assertEqual(m.call_count, 1)
+
+    def test_concurrent_identical_searches_share_one_call(self):
+        import threading, time
+        calls = []
+        def slow(config, query, content):
+            calls.append(query)
+            time.sleep(0.3)
+            return [{'source_id': 'b' * 32}]
+        results = []
+        with mock.patch.object(sm_client, '_search_releases_uncached', side_effect=slow):
+            threads = [threading.Thread(target=lambda: results.append(sm_client.search_releases({}, 'q'))) for _ in range(4)]
+            for t in threads: t.start()
+            for t in threads: t.join()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(results), 4)
 
 
 if __name__ == '__main__':

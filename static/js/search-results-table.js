@@ -24,7 +24,12 @@ async function downloadViaShelfmark(button, serializedResult) {
         showToast('shelfmark-missing-id', 'Identifiant Anna manquant pour Shelfmark', { icon: 'warning', autoHideMs: 4000 });
         return;
     }
+    // Retour visible pendant l'envoi (le logo seul ne changeait pas : on ne savait pas
+    // si le clic avait été pris en compte).
     button.disabled = true;
+    const originalHtml = button.innerHTML;
+    button.innerHTML = svgIcon('loader-circle', 'icon-spin');
+    button.setAttribute('data-tooltip', 'Envoi à Shelfmark…');
     try {
         const response = await fetch('/api/annas-archive/shelfmark-download', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -33,10 +38,15 @@ async function downloadViaShelfmark(button, serializedResult) {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error || 'Échec Shelfmark');
         _markShelfmarkResultAdded(result.md5);
+        button.classList.add('add-button-added');
+        button.innerHTML = `${svgIcon('check')} <span style="font-size:0.85em;">Envoyé</span>`;
+        button.setAttribute('data-tooltip', 'Envoyé à Shelfmark - progression sur la page Import');
         if (typeof _renderSearchResultsTbody === 'function') _renderSearchResultsTbody();
         showToast('shelfmark-download', 'Téléchargement envoyé à Shelfmark', { icon: 'check', autoHideMs: 5000 });
     } catch (error) {
         button.disabled = false;
+        button.innerHTML = originalHtml;
+        button.setAttribute('data-tooltip', 'Télécharger via Shelfmark');
         showToast('shelfmark-download-error', error.message, { icon: 'warning', autoHideMs: 6000 });
     }
 }
@@ -696,7 +706,7 @@ function buildSearchResultRowHtml(result) {
         actionsHtml = `
             <a class="btn-icon-only" data-result-action="openLink" href="${escapeHtml(result.info_url || result.link || '#')}" target="_blank" rel="noopener noreferrer" data-tooltip="Voir le fichier sur Anna's Archive"><img src="/static/img/web-logo.svg" alt="Web" class="torrent-client-logo"></a>
             ${shelfmarkAdded
-                    ? `<button class="btn-icon-only search-result-download-action add-button-added" data-tooltip="Envoyé à Shelfmark" disabled><img src="/static/img/shelfmark.svg" alt="Shelfmark" class="torrent-client-logo"></button>`
+                    ? `<button class="btn-icon-only search-result-download-action add-button-added" data-tooltip="Envoyé à Shelfmark - progression sur la page Import" disabled>${svgIcon('check')} <span style="font-size:0.85em;">Envoyé</span></button>`
                 // "Tome null" - trackingSeriesId/trackingVolumeId/trackingVolumeNumber (voir
                 // plus haut) sont délibérément la CHAÎNE 'null' quand inconnus, pour
                 // s'interpoler en code JS BRUT (littéral null) dans les onclick des autres

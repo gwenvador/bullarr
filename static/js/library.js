@@ -6436,6 +6436,7 @@ function _renderNoSearchResults(seriesTitle, displayLabel, hasNumber, options, v
                 <div>
                     <h2 class="lib-create-title">Aucun résultat</h2>
                     <p class="search-empty-sub"><strong>${escapeHtml(seriesTitle)}</strong> · ${escapeHtml(displayLabel)}<br>Rien trouvé sur EBDZ, Prowlarr ou Telegram.</p>
+                    ${options && options.annasPending ? `<p class="search-empty-sub" id="search-annas-pending">🔄 Anna's Archive (Shelfmark) en cours…</p>` : ''}
                 </div>
             </div>
             ${hasNumber ? `
@@ -6520,6 +6521,11 @@ async function searchMissingVolume(seriesTitle, volumeNumber, options = {}) {
     let renderedOnce = false;
     const generation = ++_searchModalGeneration;
     const allSlowSourcesDone = () => prowlarrDone && telegramDone && fourtouticiDone && annasArchiveDone && vkDone;
+    // Anna's Archive passe par Shelfmark (jusqu'à ~1 min quand il doit repasser
+    // DDoS-Guard) : le « Aucun résultat » des autres sources s'affiche sans l'attendre,
+    // avec une mention qui disparaît (ou laisse place aux résultats) à sa réponse.
+    const otherSourcesDone = () => prowlarrDone && telegramDone && fourtouticiDone && vkDone;
+    let noResultsShown = false;
     const render = () => {
         if (generation !== _searchModalGeneration) return;
         if (combined.length > 0) {
@@ -6533,8 +6539,15 @@ async function searchMissingVolume(seriesTitle, volumeNumber, options = {}) {
             // instant - seriesId seul reste transmis dans ce cas.
             displaySearchResults(seriesTitle, volumeNumber, combined, displayLabel, currentFile, !allSlowSourcesDone(), seriesId, currentVolumeId, { isIntegral, isHs, isEpisode, preserveFilters: renderedOnce });
             renderedOnce = true;
-        } else if (allSlowSourcesDone()) {
-            _renderNoSearchResults(seriesTitle, displayLabel, hasNumber, { seriesId, isIntegral, isHs, isEpisode }, volumeNumber);
+        } else if (otherSourcesDone()) {
+            if (noResultsShown) {
+                // Seule la mention Anna's Archive change : ne pas réécrire la fenêtre
+                // (un terme en cours de saisie dans « Autre recherche » serait perdu).
+                if (annasArchiveDone) document.getElementById('search-annas-pending')?.remove();
+            } else {
+                _renderNoSearchResults(seriesTitle, displayLabel, hasNumber, { seriesId, isIntegral, isHs, isEpisode, annasPending: !annasArchiveDone }, volumeNumber);
+                noResultsShown = true;
+            }
         }
     };
 

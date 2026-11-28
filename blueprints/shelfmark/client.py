@@ -10,6 +10,7 @@ gardé et une seule reconnexion est tentée si Shelfmark répond 401/403.
 """
 import re
 import threading
+import time
 
 import requests
 
@@ -35,6 +36,14 @@ class ShelfmarkError(Exception):
 
 _lock = threading.Lock()
 _cache = {'session': None, 'key': None}
+
+# Une recherche Shelfmark coûte jusqu'à ~1 min quand il doit relancer son navigateur
+# pour passer DDoS-Guard ; la même requête (nom de série) revient pour chaque tome.
+SEARCH_CACHE_TTL = 30 * 60
+SEARCH_CACHE_MAX = 200
+_search_cache_lock = threading.Lock()
+_search_cache = {}
+_search_inflight = {}
 
 
 def parse_size(value):
@@ -119,8 +128,50 @@ def _error_detail(response, fallback):
     return str(detail or fallback)[:300]
 
 
+def clear_search_cache():
+    with _search_cache_lock:
+        _search_cache.clear()
+
+
 def search_releases(config, query, content='book_comic'):
-    """Recherche directe Anna's Archive via Shelfmark. Renvoie la liste brute des releases."""
+    """Recherche directe Anna's Archive via Shelfmark, mise en cache SEARCH_CACHE_TTL.
+    Deux recherches identiques simultanées n'interrogent Shelfmark qu'une fois."""
+    key = (str(config.get('base_url') or ''), ' '.join(str(query or '').lower().split()), content or '')
+    while True:
+        with _search_cache_lock:
+            hit = _search_cache.get(key)
+            if hit and time.monotonic() - hit[0] < SEARCH_CACHE_TTL:
+                return list(hit[1])
+            event = _search_inflight.get(key)
+            if event is None:
+                event = threading.Event()
+                _search_inflight[key] = event
+                owner = True
+            else:
+                owner = False
+        if owner:
+            break
+        event.wait(SEARCH_TIMEOUT + 5)
+        with _search_cache_lock:
+            hit = _search_cache.get(key)
+        if hit:
+            return list(hit[1])
+        # la recherche concurrente a échoué : on réessaie nous-mêmes
+    try:
+        releases = _search_releases_uncached(config, query, content)
+        with _search_cache_lock:
+            if len(_search_cache) >= SEARCH_CACHE_MAX:
+                oldest = min(_search_cache, key=lambda k: _search_cache[k][0])
+                _search_cache.pop(oldest, None)
+            _search_cache[key] = (time.monotonic(), releases)
+        return list(releases)
+    finally:
+        with _search_cache_lock:
+            _search_inflight.pop(key, None)
+        event.set()
+
+
+def _search_releases_uncached(config, query, content):
     params = [('source', 'direct_download'), ('query', query)]
     if content:
         params.append(('content', content))
