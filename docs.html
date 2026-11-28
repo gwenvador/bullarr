@@ -245,6 +245,7 @@
             <li>La fiche d'une série montre les tomes possédés et manquants. Sa molette regroupe les actions par famille : scan et métadonnées, édition, fusion et déplacement, listes, upscaling.</li>
             <li><em>Déplacer dans une autre bibliothèque</em> (molette de la fiche, ou sélection multiple) déplace le dossier sur le disque ; tomes, historique et Komga suivent.</li>
             <li>Les filtres de colonnes du tableau restent appliqués dans les autres vues.</li>
+            <li>Un fichier « Tome 1 » qui regroupe les tomes 1 à 3 ? <em>Éditer ce tome → Ce fichier contient aussi les tomes</em> : il compte pour les trois (tomes manquants, complétude, surveillance) et les autres s’affichent « Dans le Tome 1 ».</li>
             <li>Le champ <em>Filtrer par titre</em> de la barre d'outils filtre les séries dans toutes les vues (titre, auteur, genre, tags, sans accents).</li>
             <li>Le menu <em>Lecture</em> filtre les séries lues, en cours ou non lues. La barre en bas des affiches suit les pages lues ; un tome dont il ne reste que les 3 dernières pages compte comme lu.</li>
           </ul>
@@ -296,6 +297,7 @@
     <section id="import">
       <h2><span class="guide-num">5</span> Import automatique</h2>
       <p>Bullarr surveille vos dossiers de téléchargement (aMule, torrents, Telegram, web). Chaque fichier qui arrive est reconnu (série, tome), converti en CBZ si besoin et rangé dans la bonne série. La page <strong>Activités</strong> suit les téléchargements en cours (pause, passage en premier) et liste les fichiers que Bullarr n'a pas su ranger seul.</p>
+      <p><strong>Anna’s Archive par Shelfmark</strong> : renseignez <a href="https://github.com/calibrain/shelfmark">Shelfmark</a> dans <em>Configuration → Clients</em>. La recherche Anna’s Archive passe alors par lui (son navigateur intégré franchit la protection anti-robots ; sans lui, Bullarr essaie en direct). Le bouton Shelfmark d’un résultat envoie la release ; sa progression s’affiche dans <strong>Activités</strong>, où on peut l’annuler, et le fichier est importé à la fin.</p>
     </section>
 
     <section id="ai">
