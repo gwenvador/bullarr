@@ -600,22 +600,68 @@ def latest_scrape():
         return jsonify({'success': False, 'error': 'Erreur interne'}), 500
 
 
+def _parse_since_utc(since):
+    """`since` (ISO du navigateur, ex. 2026-11-28T10:00:00.000Z) en datetime UTC, ou None."""
+    try:
+        value = datetime.fromisoformat(str(since).strip().replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _rss_linked_new_count(since_utc):
+    """Releases RSS (flux activés) parues après `since_utc` et rattachées à une série de la
+    bibliothèque par l'annotation de Nouveautés. Les autres (journaux, .nfo, séries absentes)
+    ne comptent pas : les flux en remontent des centaines par jour. Une release pas encore
+    annotée compte dès que son annotation est faite."""
+    cache_path = _rss_persistent_cache_path()
+    if not os.path.exists(_rss_db_path(cache_path)):
+        return 0
+    feed_keys = [feed_cache_key(feed) for feed in _prepared_rss_feeds()]
+    if not feed_keys:
+        return 0
+    # Préfiltre SQL large (la veille, dates ISO avec décalage), comparaison exacte ensuite.
+    floor = (since_utc - timedelta(days=1)).strftime('%Y-%m-%d')
+    conn = _rss_db_connect(cache_path)
+    try:
+        rows = conn.execute(
+            'SELECT entry_key, date, annotated_json FROM rss_entries WHERE annotated_json IS NOT NULL '
+            'AND date >= ? AND feed_key IN (%s)' % ','.join('?' * len(feed_keys)),
+            (floor, *feed_keys)).fetchall()
+    finally:
+        conn.close()
+    linked = set()
+    for entry_key, date, annotated_json in rows:
+        if entry_key in linked:
+            continue
+        published = _parse_since_utc(date)
+        if published is None or published <= since_utc:
+            continue
+        try:
+            if json.loads(annotated_json).get('series_id'):
+                linked.add(entry_key)
+        except (ValueError, AttributeError):
+            continue
+    return len(linked)
+
+
 @ebdz_bp.route('/nouveautes/new-count', methods=['GET'])
 def nouveautes_new_count():
-    """Nombre de nouveautés (EBDZ + Telegram) apparues depuis `?since=<ISO datetime>` -
-    alimente le badge numérique du lien "Nouveautés" de la sidebar (voir initNouveautesBadge,
-    nav.js), affiché sur TOUTE page (contrairement à /latest, payload complet réservé à la
-    page Nouveautés elle-même). "affiche un numéro pour les nouveautés... comme pour
-    import" - même principe que /api/import/pending-count, `since` vit côté client
-    (localStorage, posé à la date du jour à chaque visite de /ebdz-nouveautes: "valider" =
-    juste avoir vu la page). Approximatif par rapport au nombre de LIGNES affichées sur la
-    page (un thread EBDZ ayant reçu 3 nouveaux tomes ne compte ici que comme 3 liens, pas
-    comme 1 ligne groupée) - suffisant pour un badge, la page elle-même reste la source de
-    vérité pour le détail."""
+    """Nombre de nouveautés apparues depuis `?since=<ISO datetime>` (dernière visite de la page
+    Nouveautés, gardée par le navigateur) : badge du lien « Nouveautés » de la sidebar (voir
+    initNouveautesBadge, nav.js). Compte les sujets EBDZ ayant reçu un lien, les fichiers
+    Telegram et les releases RSS liées à une série de la bibliothèque. Approximatif par rapport
+    aux lignes groupées de la page, qui reste la source de vérité pour le détail."""
     try:
-        since = request.args.get('since', '').strip()
-        if not since:
+        since_utc = _parse_since_utc(request.args.get('since', ''))
+        if since_utc is None:
             return jsonify({'success': True, 'count': 0})
+        # date_scraped (EBDZ) et message_date (Telegram) sont en UTC, au format
+        # « AAAA-MM-JJ HH:MM:SS » : comparer au même format, pas à l'ISO « …T…Z » du
+        # navigateur (l'espace passe avant le « T », un album du jour même n'était jamais compté).
+        since_sql = since_utc.strftime('%Y-%m-%d %H:%M:%S')
 
         db_file = current_app.config['DB_FILE']
         conn = sqlite3.connect(db_file, timeout=30.0)
@@ -623,7 +669,7 @@ def nouveautes_new_count():
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='ed2k_links'")
         ebdz_count = 0
         if cursor.fetchone():
-            cursor.execute('SELECT COUNT(DISTINCT thread_id) FROM ed2k_links WHERE date_scraped > ?', (since,))
+            cursor.execute('SELECT COUNT(DISTINCT thread_id) FROM ed2k_links WHERE date_scraped > ?', (since_sql,))
             ebdz_count = cursor.fetchone()[0] or 0
         conn.close()
 
@@ -634,13 +680,19 @@ def nouveautes_new_count():
             tg_cursor = tg_conn.cursor()
             tg_cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='telegram_files'")
             if tg_cursor.fetchone():
-                tg_cursor.execute('SELECT COUNT(*) FROM telegram_files WHERE message_date > ?', (since,))
+                tg_cursor.execute('SELECT COUNT(*) FROM telegram_files WHERE message_date > ?', (since_sql,))
                 telegram_count = tg_cursor.fetchone()[0] or 0
             tg_conn.close()
         except Exception:
             pass
 
-        return jsonify({'success': True, 'count': ebdz_count + telegram_count})
+        rss_count = 0
+        try:
+            rss_count = _rss_linked_new_count(since_utc)
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Badge Nouveautés, RSS ignoré : %s', exc)
+
+        return jsonify({'success': True, 'count': ebdz_count + telegram_count + rss_count})
     except Exception as e:
         return jsonify({'success': False, 'error': 'Erreur interne'}), 500
 
