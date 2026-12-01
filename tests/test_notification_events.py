@@ -89,7 +89,9 @@ class DownloadAddedTest(EventsTestCase):
                 mock.patch.object(notifications, 'send_notification', return_value=(True, [])) as send:
             notifications.notify_download_added('Asterix.T03.cbz', 'qbittorrent', series_id=5, volume_number=3)
         message = send.call_args.args[0]
-        self.assertEqual(message, 'Astérix - Tome 3\nFichier : Asterix.T03.cbz\nClient : qBittorrent')
+        self.assertEqual(message, 'Fichier : Asterix.T03.cbz\nClient : qBittorrent')
+        self.assertEqual(send.call_args.kwargs['title'], 'Astérix - Tome 3')
+        self.assertEqual(send.call_args.kwargs['action'], 'Téléchargement lancé')
         self.assertEqual(send.call_args.kwargs['kind'], 'download_added')
         self.assertTrue(send.call_args.kwargs['photo_path'].endswith(os.path.join('covers', '5.jpg')))
 
@@ -110,3 +112,16 @@ class DownloadAddedTest(EventsTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NotificationActionTitleTests(unittest.TestCase):
+    def test_action_heads_every_channel(self):
+        import notifications
+        heading, short = notifications._compose_titles("Importé", "Blacksad - Tome 3 : Âme rouge (2000)", "✅")
+        self.assertEqual(heading, "✅ IMPORTÉ\nBlacksad - Tome 3 : Âme rouge (2000)")
+        self.assertEqual(short, "Importé · Blacksad - Tome 3 : Âme rouge (2000)")
+
+    def test_without_action_unchanged(self):
+        import notifications
+        self.assertEqual(notifications._compose_titles(None, "Validation en attente", "⏳"),
+                         ("⏳ Validation en attente", "Validation en attente"))

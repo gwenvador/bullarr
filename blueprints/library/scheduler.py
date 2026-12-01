@@ -290,7 +290,7 @@ class LibraryImportScheduler:
                         message += f"\n… et {len(new_files) - len(sample)} autre(s)"
                     send_notification(
                         message, kind='import_available', icon='📥', tags=['inbox_tray'],
-                        title=f"{len(new_files)} nouveau(x) fichier(s) disponible(s) pour import :")
+                        action='Prêt à importer', title=f"{len(new_files)} fichier(s)")
             except Exception as e:
                 print(f"Erreur notification (import disponible): {e}")
 

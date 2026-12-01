@@ -256,16 +256,17 @@ def _process_typed_monitor_file(source, item, filename, parsed, typed, match, se
     stats['matched_missing'] += 1
     if action == 'notify':
         from notifications import send_notification, series_cover_path, album_card
-        card = album_card(series_id, volume_id=volume_id, extra_lines=[
-            'Nouvel album surveillé disponible', f"Fichier : {filename}"])
+        card = album_card(series_id, volume_id=volume_id, extra_lines=[f"Fichier : {filename}"])
         if card:
             success, errors = send_notification(
                 card['message'], kind='monitor', icon='🔔', title=card['title'], tags=['books'],
+                action='Disponible, à télécharger',
                 click=card['click'], photo_path=card['photo_path'])
         else:
             success, errors = send_notification(
-                f"Série : {match[3]}\nAlbum : {label}\nFichier : {filename}",
-                kind='monitor', icon='📚', title='Nouvel album surveillé', tags=['books'],
+                f"Fichier : {filename}",
+                kind='monitor', icon='🔔', title=f"{match[3]} - {label}", tags=['books'],
+                action='Disponible, à télécharger',
                 photo_path=series_cover_path(series_id))
         if success:
             stats['notifications_sent'] += 1
@@ -523,19 +524,18 @@ def process_new_monitor_files(source, items):
                 source_url = (item.get("thread_url") if source == "ebdz" else item.get("link") if source == "rss" else
                               f"https://t.me/{item.get("channel", "").lstrip("@")}/{item.get("message_id")}")
                 card = album_card(series_id, volume_number=volume_number, extra_lines=[
-                    f"Nouveau tome surveillé disponible ({source_label})", f"Fichier : {filename}",
+                    f"Fichier : {filename}",
                     f"Source : {source_url}" if source_url else ""])
                 if card:
                     success, errors = send_notification(
                         card["message"], kind="monitor", icon="🔔", title=card["title"], tags=["books"],
+                        action=f"Disponible sur {source_label}, à télécharger",
                         click=source_url or card["click"], photo_path=card["photo_path"])
                 else:
-                    message = (f"Série : {match[3]}\n"
-                               f"Tome : {volume_number}\n"
-                               f"Source : {source_label}\n"
-                               f"Fichier : {filename}")
+                    message = f"Fichier : {filename}"
                     success, errors = send_notification(
-                        message, kind="monitor", icon="📚", title="Nouveau tome surveillé", tags=["books"],
+                        message, kind="monitor", icon="🔔", title=f"{match[3]} - Tome {volume_number}", tags=["books"],
+                        action=f"Disponible sur {source_label}, à télécharger",
                         click=source_url or None, photo_path=series_cover_path(series_id))
                 if success:
                     stats["notifications_sent"] += 1

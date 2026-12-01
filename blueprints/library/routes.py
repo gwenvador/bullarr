@@ -330,11 +330,13 @@ def _notify_import_completed(imported_count, replaced_count, source, logs_to_rec
         if len(relevant_entries) == 1 and relevant_entries[0].get('series_id'):
             from notifications import album_card
             entry = relevant_entries[0]
-            card = album_card(entry['series_id'], volume_id=entry.get('volume_id'), extra_lines=[
-                'Remplacé dans la bibliothèque' if entry.get('action') == 'replaced' else 'Ajouté à la bibliothèque'])
+            card = album_card(entry['series_id'], volume_id=entry.get('volume_id'))
             if card:
+                replaced = entry.get('action') == 'replaced'
                 success, errors = send_notification(
-                    card['message'], kind='import_completed', icon='📚', title=card['title'], tags=['books'],
+                    card['message'], kind='import_completed', icon='🔁' if replaced else '✅',
+                    title=card['title'], tags=['books'],
+                    action='Remplacé dans la bibliothèque' if replaced else 'Importé',
                     click=card['click'], photo_path=card['photo_path'])
                 if errors:
                     print(f"Erreur notification (import terminé): {'; '.join(errors)}")
@@ -389,7 +391,8 @@ def _notify_import_completed(imported_count, replaced_count, source, logs_to_rec
         click = bullarr_link(f'/series/{next(iter(series_ids))}') if len(series_ids) == 1 else None
 
         success, errors = send_notification(
-            message, kind='import_completed', title='BD Importé :', tags=['books'],
+            message, kind='import_completed', title=f"{len(blocks) or imported_count} BD", action='Importé',
+            tags=['books'],
             click=click or None, photo_path=photo_path)
         if errors:
             print(f"Erreur notification (import terminé): {'; '.join(errors)}")

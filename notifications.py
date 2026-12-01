@@ -178,8 +178,31 @@ def notification_wanted(kind):
     return bool(_channels(kind))
 
 
-def send_notification(message, *, kind, title=None, icon=None, tags=None, click=None, photo_path=None):
+# Icône par défaut de chaque type d'évènement (quand l'appel n'en donne pas).
+_KIND_ICONS = {
+    'download_added': '⬇️', 'import_completed': '✅', 'import_available': '📥',
+    'monitor': '🔔', 'review': '⏳',
+}
+
+
+def _compose_titles(action, title, icon):
+    """(en-tête Telegram, titre ntfy/push). L'action (« Téléchargement lancé », « Importé »…)
+    passe en tête pour être lue d'un coup d'œil : en capitales sur sa propre ligne dans
+    Telegram (texte brut, pas de gras), « Action · titre » ailleurs."""
+    title = (title or '').strip()
+    if not action:
+        return ' '.join(part for part in (icon, title) if part), title
+    heading = ' '.join(part for part in (icon, action.upper()) if part)
+    if title:
+        heading += f"\n{title}"
+    return heading, f"{action} · {title}" if title else action
+
+
+def send_notification(message, *, kind, title=None, icon=None, tags=None, click=None, photo_path=None, action=None):
     """Envoie la notification sur chaque canal qui la veut.
+
+    `action` : ce qui s'est passé (« Téléchargement lancé », « Importé », « Prêt à importer »…),
+    mis en tête du titre sur tous les canaux.
 
     Retourne (au moins un envoi réussi, [erreurs]). Telegram reçoit « icon title » en
     première ligne du message (et le lien `click` en dernière ligne) ; ntfy affiche `title`
@@ -187,25 +210,26 @@ def send_notification(message, *, kind, title=None, icon=None, tags=None, click=
     channels = _channels(kind)
     if not channels:
         return False, ['Aucun canal de notification activé']
+    icon = icon or _KIND_ICONS.get(kind)
+    heading, short_title = _compose_titles(action, title, icon)
     sent = False
     errors = []
     for channel in channels:
         try:
             if channel == 'telegram':
                 from blueprints.telegram.routes import send_telegram_notification
-                heading = ' '.join(part for part in (icon, title) if part)
                 text = f"{heading}\n{message}" if heading else message
                 if click and click not in text:
                     text += f"\n{click}"
                 ok, error = send_telegram_notification(text, photo_path=photo_path)
             elif channel == 'ntfy':
                 from blueprints.ntfy.routes import send_ntfy_notification
-                ok, error = send_ntfy_notification(message, title=title, tags=tags, click=click,
+                ok, error = send_ntfy_notification(message, title=short_title or None, tags=tags, click=click,
                                                    photo_path=photo_path)
             else:
                 from blueprints.push.routes import send_push
                 body = f"{message.strip()}\n{click}" if click and click not in message else message
-                sent_count, push_errors = send_push(_PUSH_KINDS.get(kind, kind), (title or '').rstrip(' :'), body)
+                sent_count, push_errors = send_push(_PUSH_KINDS.get(kind, kind), short_title.rstrip(' :'), body)
                 ok, error = bool(sent_count), '; '.join(push_errors) or 'aucun téléphone joignable'
         except Exception as exc:
             ok, error = False, str(exc)
@@ -264,10 +288,11 @@ def notify_download_added(title, client, series_id=None, volume_number=None):
         with app.app_context():
             try:
                 card = album_card(series_id, volume_number=volume_number, extra_lines=[
-                    f"Téléchargement ajouté · {_CLIENT_LABELS.get(client, client)}", f"Fichier : {title}",
+                    f"Client : {_CLIENT_LABELS.get(client, client)}", f"Fichier : {title}",
                 ]) if series_id else None
                 if card:
                     send_notification(card['message'], kind='download_added', icon='⬇️', title=card['title'],
+                                      action='Téléchargement lancé',
                                       tags=['arrow_down'], click=card['click'], photo_path=card['photo_path'])
                     return
                 lines = []
@@ -280,10 +305,11 @@ def notify_download_added(title, client, series_id=None, volume_number=None):
                         conn.close()
                     if row and row[0]:
                         lines.append(f"{row[0]} - Tome {volume_number}" if volume_number is not None else row[0])
+                heading = lines.pop(0) if lines else title
                 lines.append(f"Fichier : {title}")
                 lines.append(f"Client : {_CLIENT_LABELS.get(client, client)}")
                 send_notification('\n'.join(lines), kind='download_added', icon='⬇️',
-                                  title='Téléchargement ajouté', tags=['arrow_down'],
+                                  title=heading, action='Téléchargement lancé', tags=['arrow_down'],
                                   photo_path=series_cover_path(series_id))
             except Exception as exc:
                 print(f"Erreur notification (téléchargement ajouté) : {exc}")
