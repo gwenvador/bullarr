@@ -389,6 +389,71 @@ class AiTagsTestCase(unittest.TestCase):
                 run_auto_tag_tick()
         self.assertEqual(self.client.get('/api/ai/stats').get_json()['auto_pending'], 0)
 
+    def _age_queue(self):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute('UPDATE ai_autotag_queue SET queued_at = queued_at - 1000')
+        conn.commit()
+        conn.close()
+
+    def test_series_left_without_tags_is_retried_then_gets_its_genre(self):
+        # « pourquoi 0 tags » : l'IA lancée avant la fiche Bédéthèque ne rend rien.
+        self.enable()
+        self.client.post('/api/ai/config', json={'auto_tag_new': True})
+        conn = sqlite3.connect(self.db_path)
+        conn.execute('UPDATE series SET bedetheque_genre = ? WHERE id = 4', ('Humour, Aventure',))
+        conn.commit()
+        conn.close()
+        self.queue(4)
+        from blueprints.ai.routes import run_auto_tag_tick
+        with mock.patch('blueprints.ai.routes.call_json', return_value={'series': [{'id': 4, 'tags': []}]}):
+            for attempt in range(3):
+                with self.app.test_request_context():
+                    run_auto_tag_tick()
+                self.wait_job()
+                self.wait_history(attempt + 1)
+                if attempt < 2:
+                    self.assertEqual(self.tags(4), [])
+                    self.assertEqual(self.client.get('/api/ai/stats').get_json()['auto_pending'], 1)
+                    # nouvel essai seulement après le délai
+                    with self.app.test_request_context():
+                        self.assertIsNone(run_auto_tag_tick())
+                    self._age_queue()
+        self.assertEqual(self.tags(4), ['humour', 'aventure'])
+        self.assertEqual(self.client.get('/api/ai/stats').get_json()['auto_pending'], 0)
+
+    def test_series_tagged_on_second_try(self):
+        self.enable()
+        self.client.post('/api/ai/config', json={'auto_tag_new': True})
+        self.queue(4)
+        from blueprints.ai.routes import run_auto_tag_tick
+        answers = [{'series': []}, {'series': [{'id': 4, 'tags': ['espace']}]}]
+        with mock.patch('blueprints.ai.routes.call_json', side_effect=answers):
+            for attempt in range(2):
+                with self.app.test_request_context():
+                    run_auto_tag_tick()
+                self.wait_job()
+                self.wait_history(attempt + 1)
+                self._age_queue()
+        self.assertEqual(self.tags(4), ['espace'])
+        self.assertEqual(self.client.get('/api/ai/stats').get_json()['auto_pending'], 0)
+
+    def test_series_dropped_after_errors_gets_its_genre(self):
+        self.enable()
+        self.client.post('/api/ai/config', json={'auto_tag_new': True})
+        conn = sqlite3.connect(self.db_path)
+        conn.execute('UPDATE series SET bedetheque_genre = ? WHERE id = 4', ('Science-fiction',))
+        conn.commit()
+        conn.close()
+        self.queue(4)
+        conn = sqlite3.connect(self.db_path)
+        conn.execute('UPDATE ai_autotag_queue SET attempts = 3 WHERE series_id = 4')
+        conn.commit()
+        conn.close()
+        from blueprints.ai.routes import run_auto_tag_tick
+        with self.app.test_request_context():
+            run_auto_tag_tick()
+        self.assertEqual(self.tags(4), ['science-fiction'])
+
     def test_disabling_option_empties_queue(self):
         self.enable()
         self.client.post('/api/ai/config', json={'auto_tag_new': True})

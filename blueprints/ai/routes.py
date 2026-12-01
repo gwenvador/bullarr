@@ -324,8 +324,28 @@ def _run_auto(series_ids, details):
         rows = conn.execute(f'SELECT * FROM series WHERE id IN ({marks}) ORDER BY title COLLATE NOCASE',
                             series_ids).fetchall()
 
+        attempts = dict(conn.execute(
+            f'SELECT series_id, attempts FROM ai_autotag_queue WHERE series_id IN ({marks})', series_ids).fetchall())
+
         def done(ids, *_counts):
-            conn.execute(f'DELETE FROM ai_autotag_queue WHERE series_id IN ({",".join("?" * len(ids))})', ids)
+            # « pourquoi 0 tags » : l'IA lancée avant que la fiche Bédéthèque soit enregistrée ne
+            # reçoit que le titre et peut ne rien rendre. Une série restée sans tag reste en file
+            # (nouvel essai après AUTO_TAG_DELAY) ; au dernier essai, son genre sert de tags.
+            untagged = []
+            for series_id in ids:
+                row = conn.execute('SELECT tags FROM series WHERE id = ?', (series_id,)).fetchone()
+                if row is not None and not parse_tags(row['tags']):
+                    untagged.append(series_id)
+            retry = [i for i in untagged if attempts.get(i, 0) < AUTO_TAG_MAX_ATTEMPTS]
+            for series_id in untagged:
+                if series_id not in retry:
+                    _tag_from_genre(conn, series_id, details)
+            finished = [i for i in ids if i not in retry]
+            if finished:
+                conn.execute(f'DELETE FROM ai_autotag_queue WHERE series_id IN ({",".join("?" * len(finished))})', finished)
+            if retry:
+                conn.execute(f'UPDATE ai_autotag_queue SET queued_at = ? WHERE series_id IN ({",".join("?" * len(retry))})',
+                             [time.time(), *retry])
             conn.commit()
 
         found = {row['id'] for row in rows}
@@ -335,6 +355,26 @@ def _run_auto(series_ids, details):
         _tag_rows(cfg, conn, rows, details, after_batch=done)
     finally:
         conn.close()
+
+
+def _tag_from_genre(conn, series_id, details=None):
+    '''Tags de secours : le genre de la série (manuel, Bédéthèque, puis fichier), découpé.'''
+    import re
+    row = conn.execute('SELECT title, tags, manual_genre, bedetheque_genre, local_genre FROM series WHERE id = ?',
+                       (series_id,)).fetchone()
+    if not row or parse_tags(row['tags']):
+        return []
+    genre = row['manual_genre'] or row['bedetheque_genre'] or row['local_genre'] or ''
+    tags = []
+    for part in re.split(r'[,;/|]', genre):
+        tag = clean_tag(part)
+        if tag and tag not in tags:
+            tags.append(tag)
+    if tags:
+        conn.execute('UPDATE series SET tags = ? WHERE id = ?', (json.dumps(tags, ensure_ascii=False), series_id))
+        if details is not None:
+            details.append({'series_id': series_id, 'title': row['title'], 'added': tags, 'fallback': 'genre'})
+    return tags
 
 
 def run_auto_tag_tick():
@@ -348,6 +388,9 @@ def run_auto_tag_tick():
             conn.commit()
             return None
         # Après AUTO_TAG_MAX_ATTEMPTS échecs (clé refusée, quota…), la série est abandonnée.
+        for (series_id,) in conn.execute('SELECT series_id FROM ai_autotag_queue WHERE attempts >= ?',
+                                         (AUTO_TAG_MAX_ATTEMPTS,)).fetchall():
+            _tag_from_genre(conn, series_id)
         conn.execute('DELETE FROM ai_autotag_queue WHERE attempts >= ?', (AUTO_TAG_MAX_ATTEMPTS,))
         conn.commit()
         ids = [row[0] for row in conn.execute(
