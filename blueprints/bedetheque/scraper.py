@@ -503,8 +503,8 @@ class BedethequeScraper:
 
         return f"{article}{rest}" if article.lower() == "l'" else f"{article} {rest}"
 
-    def search_series(self, query, limit=20):
-        """Technical rationale and compatibility constraints for this code path."""
+    def _search_variants(self, query):
+        """Formes du titre essayées par la recherche de série (voir search_series)."""
         query = unicodedata.normalize('NFC', query)
 
         candidates = [self._reorder_trailing_article(query), query.strip()]
@@ -527,6 +527,33 @@ class BedethequeScraper:
         variants = []
         for candidate in candidates + ([parsed_title] if parsed_title else []):
             variants.extend(matching_query_variants(candidate))
+
+        return variants
+
+    def _confident_results(self, candidate, results):
+        return any(
+            self._is_confident_series_match(candidate, r['title'], self._match_score(candidate, r['title']))
+            for r in results
+        )
+
+    def search_series_local(self, query, limit=20):
+        """Comme search_series, mais dans l'index local du catalogue seulement (aucune requête
+        à Bédéthèque) : [] si l'index ne contient pas de série qui corresponde vraiment."""
+        from blueprints.bedetheque.catalog_index import search_catalog_index
+        seen = set()
+        for candidate in self._search_variants(unicodedata.normalize('NFC', query or '')):
+            if not candidate or candidate.lower() in seen:
+                continue
+            seen.add(candidate.lower())
+            results = search_catalog_index(candidate, limit)
+            if results and self._confident_results(candidate, results):
+                return results
+        return []
+
+    def search_series(self, query, limit=20):
+        """Technical rationale and compatibility constraints for this code path."""
+        query = unicodedata.normalize('NFC', query)
+        variants = self._search_variants(query)
 
         def _try_all(search_fn, accept=None):
             seen = set()

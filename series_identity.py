@@ -85,6 +85,18 @@ def _field(item, key):
         return None
 
 
+
+# Mots vides ignorés quand on compare un titre de fiche aux mots d'un nom de fichier.
+_STOP_WORDS = {'le', 'la', 'les', 'l', 'de', 'des', 'du', 'd', 'un', 'une', 'et', 'en', 'au', 'aux', 'a', 'the', 'of'}
+
+
+def _title_words(title):
+    """Mots significatifs d'un titre (minuscules, sans accents ni ponctuation)."""
+    import re
+    import unicodedata
+    text = unicodedata.normalize('NFKD', str(title or '')).encode('ascii', 'ignore').decode().lower()
+    return [word for word in re.split(r'[^a-z0-9]+', text) if word and word not in _STOP_WORDS]
+
 class NouveautesMatcher:
     """LA série d'une nouveauté, telle que la page Nouveautés l'affiche. C'est Nouveautés qui
     fait le matching ; la surveillance, appelée quand un nouveau fichier est découvert, reprend
@@ -110,6 +122,15 @@ class NouveautesMatcher:
         self.identify = build_series_identifier([(row[0], row[1]) for row in rows])
         self.thread_series = {}
         self.bedetheque_series = {}
+        self.series_bedetheque_url = {}
+        self.series_titles = {row[0]: row[1] for row in rows}
+        self._catalog_cache = {}
+        from blueprints.ebdz.routes import _cached_title_match_key
+        self.title_key_series = {}
+        for series_id, title, *_rest in rows:
+            key = _cached_title_match_key(title) if title else ''
+            if key:
+                self.title_key_series.setdefault(key, []).append(series_id)
         for series_id, _title, thread_id, thread_url, bedetheque_url in rows:
             thread = _canonical_ebdz_thread_id(thread_id, thread_url)
             if thread:
@@ -117,6 +138,7 @@ class NouveautesMatcher:
             url = (bedetheque_url or '').strip().rstrip('/')
             if url:
                 self.bedetheque_series.setdefault(url, []).append(series_id)
+                self.series_bedetheque_url[series_id] = url
         try:
             overrides = cursor.execute('SELECT normalized_title, series_id FROM telegram_title_overrides').fetchall()
         except Exception:  # table absente
@@ -169,7 +191,68 @@ class NouveautesMatcher:
         thread_title = _field(item, 'thread_title')
         if thread_title:
             return self._detailed(thread_title, exact_only=True)
-        return self._detailed(_field(item, 'title') or filename)
+        name = _field(item, 'title') or filename
+        series_id, how = self._detailed(name)
+        if how != 'approx':
+            return series_id, how
+        # Repli approximatif (« Japon.1.An.Apres… » pris pour « Japon ») : tranché par la fiche
+        # Bédéthèque, comme dans « Créer une nouvelle série ». Le titre seul reste la règle pour
+        # le reste : le catalogue écarte trop de noms de release (titre d'album, auteurs).
+        url, words = self._bedetheque_url(name)
+        if not url or words <= len(_title_words(self.series_titles.get(series_id))):
+            return series_id, how  # index absent, ou pas de fiche plus précise que la série approchée
+        linked = self.bedetheque_series.get(url)
+        if linked:
+            if series_id in linked:
+                return series_id, how
+            return linked[0], ('exact' if len(linked) == 1 else 'approx')
+        return None, None  # c'est une autre série, pas encore en bibliothèque
+
+    def _bedetheque_url(self, name):
+        """(adresse, nombre de mots) de la fiche Bédéthèque la plus précise pour name : tous les mots
+        de son titre figurent dans name (« Japon 1 an après » oui, « Undertaker (en portugais) »
+        non) et elle en a le plus. ('', 0) si aucune, (None, 0) si l'index local n'existe pas.
+        Fiches de l'index local du catalogue (aucune requête au site) et séries de la bibliothèque."""
+        key = str(name or '')
+        if key in self._catalog_cache:
+            return self._catalog_cache[key]
+        from blueprints.bedetheque.catalog_index import search_catalog_index
+        from blueprints.bedetheque.scraper import BedethequeScraper
+        from blueprints.ebdz.routes import _cached_title_match_key
+        scraper = BedethequeScraper.__new__(BedethequeScraper)
+        name_words = set(_title_words(key))
+        variants = []
+        for variant in scraper._search_variants(key):
+            if variant and variant.lower() not in {v.lower() for v in variants}:
+                variants.append(variant)
+        candidates = {}
+        index_built = False
+        for variant in variants:
+            try:
+                results = search_catalog_index(variant, 30)
+            except Exception:  # index illisible : comme absent
+                results = None
+            if results is None:
+                continue
+            index_built = True
+            for result in results:
+                url = (result.get('url') or '').strip().rstrip('/')
+                if url:
+                    candidates.setdefault(url, result.get('title') or '')
+            for series_id in self.title_key_series.get(_cached_title_match_key(variant), ()):
+                url = self.series_bedetheque_url.get(series_id)
+                if url:
+                    candidates.setdefault(url, self.series_titles.get(series_id) or '')
+        if not index_built:
+            self._catalog_cache[key] = (None, 0)
+            return self._catalog_cache[key]
+        best = ('', 0)
+        for url, title in candidates.items():
+            words = _title_words(title)
+            if words and set(words) <= name_words and len(words) > best[1]:
+                best = (url, len(words))
+        self._catalog_cache[key] = best
+        return best
 
 def match_new_items(source, items, matcher=None):
     """Matching de Nouveautés des fichiers qui viennent d'être découverts : chaque item reçoit
