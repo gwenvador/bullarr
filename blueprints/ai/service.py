@@ -1533,7 +1533,8 @@ def series_to_tag(conn, scope, library_id=None):
     rows = conn.execute(query, params).fetchall()
     if scope == 'untagged':
         rows = [row for row in rows if not parse_tags(row['tags'])]
-    return rows
+    # Tags seulement à partir d'une description : une série sans description est laissée de côté.
+    return [row for row in rows if series_brief(row).get('resume')]
 
 
 def vocabulary(conn):

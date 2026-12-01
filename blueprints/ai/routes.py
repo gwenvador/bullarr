@@ -357,12 +357,19 @@ def _run_auto(series_ids, details):
         conn.close()
 
 
+AUTO_TAG_WAIT_DESCRIPTION = 24 * 3600
+
+
+def _has_description(row):
+    return bool(series_brief(row).get('resume'))
+
+
 def _tag_from_genre(conn, series_id, details=None):
-    '''Tags de secours : le genre de la série (manuel, Bédéthèque, puis fichier), découpé.'''
+    '''Tags de secours : le genre de la série (manuel, Bédéthèque, puis fichier), découpé.
+    Seulement pour une série qui a une description (comme les tags de l'IA).'''
     import re
-    row = conn.execute('SELECT title, tags, manual_genre, bedetheque_genre, local_genre FROM series WHERE id = ?',
-                       (series_id,)).fetchone()
-    if not row or parse_tags(row['tags']):
+    row = conn.execute('SELECT * FROM series WHERE id = ?', (series_id,)).fetchone()
+    if not row or parse_tags(row['tags']) or not _has_description(row):
         return []
     genre = row['manual_genre'] or row['bedetheque_genre'] or row['local_genre'] or ''
     tags = []
@@ -393,9 +400,26 @@ def run_auto_tag_tick():
             _tag_from_genre(conn, series_id)
         conn.execute('DELETE FROM ai_autotag_queue WHERE attempts >= ?', (AUTO_TAG_MAX_ATTEMPTS,))
         conn.commit()
-        ids = [row[0] for row in conn.execute(
+        ready = [row[0] for row in conn.execute(
             'SELECT series_id FROM ai_autotag_queue WHERE queued_at <= ? ORDER BY queued_at LIMIT ?',
             (time.time() - AUTO_TAG_DELAY, AUTO_TAG_MAX_SERIES))]
+        # Tags seulement à partir d'une description : sans elle, la série attend (sans compter
+        # d'essai) qu'une fiche en apporte une, au plus AUTO_TAG_WAIT_DESCRIPTION, puis sort de la file.
+        ids, expired = [], []
+        if ready:
+            marks = ','.join('?' * len(ready))
+            rows = {row['id']: row for row in conn.execute(f'SELECT * FROM series WHERE id IN ({marks})', ready)}
+            queued = dict(conn.execute(
+                f'SELECT series_id, queued_at FROM ai_autotag_queue WHERE series_id IN ({marks})', ready).fetchall())
+            for series_id in ready:
+                row = rows.get(series_id)
+                if row is None or _has_description(row):
+                    ids.append(series_id)
+                elif queued.get(series_id, 0) <= time.time() - AUTO_TAG_WAIT_DESCRIPTION:
+                    expired.append(series_id)
+        if expired:
+            conn.execute(f'DELETE FROM ai_autotag_queue WHERE series_id IN ({",".join("?" * len(expired))})', expired)
+            conn.commit()
     finally:
         conn.close()
     if not ids:

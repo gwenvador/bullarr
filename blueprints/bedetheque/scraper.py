@@ -1624,6 +1624,17 @@ class BedethequeDatabase:
 
             self.sync_series_universe(series_id, bedetheque_info)
 
+            # Description reçue : tags IA de la nouvelle série lancés maintenant (rien si la
+            # série n'attend pas de tags, voir auto_tag.tag_soon).
+            if bedetheque_info.get('description'):
+                try:
+                    from flask import current_app, has_app_context
+                    if has_app_context():
+                        from blueprints.ai.auto_tag import tag_soon
+                        tag_soon(current_app._get_current_object(), [series_id])
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"Tags IA non lancés pour série #{series_id}: {e}")
+
             return True
 
         except Exception as e:

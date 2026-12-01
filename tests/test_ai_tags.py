@@ -454,6 +454,50 @@ class AiTagsTestCase(unittest.TestCase):
             run_auto_tag_tick()
         self.assertEqual(self.tags(4), ['science-fiction'])
 
+    def _clear_description(self, series_id):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute('UPDATE series SET bedetheque_description = NULL WHERE id = ?', (series_id,))
+        conn.commit()
+        conn.close()
+
+    def test_series_without_description_waits_for_one(self):
+        self.enable()
+        self.client.post('/api/ai/config', json={'auto_tag_new': True})
+        self._clear_description(4)
+        self.queue(4)
+        from blueprints.ai.routes import run_auto_tag_tick
+        with mock.patch('blueprints.ai.routes.call_json') as call:
+            with self.app.test_request_context():
+                self.assertIsNone(run_auto_tag_tick())
+        call.assert_not_called()
+        self.assertEqual(self.client.get('/api/ai/stats').get_json()['auto_pending'], 1)
+        conn = sqlite3.connect(self.db_path)
+        self.assertEqual(conn.execute('SELECT attempts FROM ai_autotag_queue').fetchone()[0], 0)
+        conn.execute('UPDATE series SET bedetheque_description = ? WHERE id = 4', ('Une histoire spatiale',))
+        conn.commit()
+        conn.close()
+        with mock.patch('blueprints.ai.routes.call_json', return_value={'series': [{'id': 4, 'tags': ['espace']}]}):
+            with self.app.test_request_context():
+                run_auto_tag_tick()
+            self.wait_job()
+        self.assertEqual(self.tags(4), ['espace'])
+
+    def test_series_without_description_leaves_queue_after_a_day(self):
+        self.enable()
+        self.client.post('/api/ai/config', json={'auto_tag_new': True})
+        conn = sqlite3.connect(self.db_path)
+        conn.execute('UPDATE series SET bedetheque_description = NULL, bedetheque_genre = ? WHERE id = 4', ('Humour',))
+        conn.commit()
+        conn.close()
+        self.queue(4, age=25 * 3600)
+        from blueprints.ai.routes import run_auto_tag_tick
+        with mock.patch('blueprints.ai.routes.call_json') as call:
+            with self.app.test_request_context():
+                run_auto_tag_tick()
+        call.assert_not_called()
+        self.assertEqual(self.client.get('/api/ai/stats').get_json()['auto_pending'], 0)
+        self.assertEqual(self.tags(4), [])
+
     def test_disabling_option_empties_queue(self):
         self.enable()
         self.client.post('/api/ai/config', json={'auto_tag_new': True})
