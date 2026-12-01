@@ -3102,7 +3102,9 @@ def bedetheque_series_origins():
         return _fetch_bedetheque_page(scraper, url).decode('utf-8', errors='replace')
 
     try:
-        origins, pending = resolve_origins(current_app.config['DATABASE'], urls[:200], fetch_page)
+        meta_pending = set()
+        origins, pending = resolve_origins(current_app.config['DATABASE'], urls[:200], fetch_page,
+                                           meta_pending_out=meta_pending)
     except Exception as e:
         return jsonify({'success': False, 'error': error_message(e, "Lecture de l'origine impossible")}), 500
     # Réponse indexée par les adresses telles qu'envoyées (la page retrouve ainsi ses lignes).
@@ -3113,7 +3115,9 @@ def bedetheque_series_origins():
         canonical = normalize_series_url(url)
         if canonical in origins:
             answered[url] = {'origin': origins[canonical], 'kind': origin_kind(origins[canonical]),
-                             'meta': metas.get(canonical)}
+                             'meta': metas.get(canonical),
+                             # Tags pas encore lus : la page redemandera cette adresse.
+                             'meta_pending': canonical in meta_pending}
     # limited : budget horaire épuisé ou pause du site - la page n'insiste pas, elle réessaiera plus tard.
     return jsonify({'success': True, 'pending': pending, 'origins': answered,
                     'limited': bool(pending) and origin_fetch_limited()})

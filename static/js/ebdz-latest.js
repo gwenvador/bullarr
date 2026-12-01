@@ -829,8 +829,12 @@ const NOUVEAUTES_ORIGINS_KEY = 'bullarr:nouveautes:origins:v4';
 // Les origines ne changent pas: gardées dans le navigateur, elles ne sont redemandées au serveur
 // (puis à Bédéthèque) que pour les séries jamais vues.
 const _nouveautesOriginCache = (() => {
-    try { return JSON.parse(localStorage.getItem(NOUVEAUTES_ORIGINS_KEY) || '{}') || {}; }
-    catch (e) { return {}; }
+    try {
+        const stored = JSON.parse(localStorage.getItem(NOUVEAUTES_ORIGINS_KEY) || '{}') || {};
+        // Tags absents gardés avant meta_pending : redemandés une fois (le serveur dit s'ils sont réglés).
+        Object.values(stored).forEach(value => { if (value && value.meta === null && !value.metaFinal) delete value.meta; });
+        return stored;
+    } catch (e) { return {}; }
 })();
 
 function _saveNouveautesOrigins() {
@@ -898,7 +902,12 @@ async function loadNouveautesOrigins(urls) {
                 const data = await response.json().catch(() => ({}));
                 if (!response.ok || !data.success) return;
                 const answered = Object.entries(data.origins || {});
-                answered.forEach(([url, value]) => { _nouveautesOriginCache[url] = { ...value, meta: value.meta || null }; });
+                // meta_pending : fiche pas encore lue, tags redemandés au tour suivant (meta undefined).
+                answered.forEach(([url, value]) => {
+                    _nouveautesOriginCache[url] = value.meta_pending && !value.meta
+                        ? { ...value, meta: undefined }
+                        : { ...value, meta: value.meta || null, metaFinal: true };
+                });
                 _fillNouveautesGenreSlots();
                 _saveNouveautesOrigins();
                 // Budget horaire épuisé ou Bédéthèque en pause : on n'insiste pas, ces adresses

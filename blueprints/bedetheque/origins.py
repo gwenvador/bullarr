@@ -23,7 +23,7 @@ ORIGIN_LABELS = {'franco-belge': 'Europe', 'europe': 'Europe', 'comics': 'USA', 
 ORIGIN_RETRY_DAYS = 30
 ORIGIN_FETCH_INTERVAL_SECONDS = 0.5
 # Lectures de fiches au plus par heure pour cet usage (Nouveautés) ; le reste attend l'heure suivante.
-ORIGIN_FETCH_MAX_PER_HOUR = 60
+ORIGIN_FETCH_MAX_PER_HOUR = 150
 _recent_fetches = deque()
 _recent_fetches_lock = threading.Lock()
 # Mise en page actuelle : <li title="Origine de la série"><i class="… bdt-ori-N"></i> Manga</li>
@@ -295,9 +295,35 @@ def seed_catalog_origins(database, conn):
     _catalog_seeded_for.add(database)
 
 
-def resolve_origins(database, urls, fetch_page=None, fetch_limit=6):
+def _urls_without_meta(database, conn, urls):
+    """Adresses dont les tags (genre, années, tomes, parution) ne sont pas connus : ni série de la
+    bibliothèque, ni fiche lue depuis que le cache les note (une fiche lue depuis, sans tags, est
+    réglée : elle n'en a pas)."""
+    urls = list(urls or [])
+    if not urls:
+        return []
+    known = set(library_series_meta(database, urls))
+    # Série de la bibliothèque : ses tags viennent de la base (fiche lue au rattachement), jamais relue ici.
+    try:
+        known |= {normalize_series_url(url) for (url,) in conn.execute(
+            "SELECT bedetheque_url FROM series WHERE COALESCE(bedetheque_url, '') != ''")}
+    except sqlite3.OperationalError:
+        pass
+    since = conn.execute('SELECT MIN(fetched_at) FROM bedetheque_origin_cache WHERE meta_json IS NOT NULL').fetchone()[0]
+    if since is None:
+        return []
+    # Seules les fiches lues avant que le cache note les tags, avec une origine, sont à relire.
+    placeholders = ','.join('?' * len(urls))
+    stale = {url for (url,) in conn.execute(
+        f'SELECT url FROM bedetheque_origin_cache WHERE url IN ({placeholders}) '
+        "AND meta_json IS NULL AND COALESCE(origin, '') != '' AND fetched_at < ?", urls + [since])}
+    return [url for url in urls if url in stale and url not in known]
+
+
+def resolve_origins(database, urls, fetch_page=None, fetch_limit=6, meta_pending_out=None):
     """{url: origine ou None} pour chaque adresse de série valide, et le nombre d'adresses
-    restées sans réponse faute d'avoir pu les lire dans cet appel (« pending »).
+    restées sans réponse faute d'avoir pu les lire dans cet appel (« pending »), y compris
+    celles dont seule la fiche (tags) reste à lire, ajoutées à `meta_pending_out` (set).
 
     fetch_page(url) -> HTML : lecture d'une page (None : aucune lecture réseau)."""
     wanted = []
@@ -331,10 +357,14 @@ def resolve_origins(database, urls, fetch_page=None, fetch_limit=6):
             if origin or fetched_at >= retry_before:
                 result[url] = origin or None
         missing = [url for url in wanted if url not in result]
+        # Origine connue (bibliothèque, catalogue, ancien cache) mais fiche jamais lue depuis que
+        # genre, années, tomes et parution sont notés : ces tags n'arrivaient jamais dans
+        # Nouveautés. Ces fiches sont lues aussi, après les origines inconnues, dans le même budget.
+        stale_meta = _urls_without_meta(database, conn, [url for url in wanted if result.get(url)])
         fetched = 0
         allowed = min(fetch_limit, origin_budget_left())
         from .guard import BedethequeGuardError
-        for url in missing:
+        for url in missing + stale_meta:
             if fetch_page is None or fetched >= allowed:
                 break
             if fetched:
@@ -355,7 +385,10 @@ def resolve_origins(database, urls, fetch_page=None, fetch_limit=6):
             if origin:
                 _save_to_catalog([(url, origin)])
             result[url] = origin
-        pending = len([url for url in wanted if url not in result])
+        meta_pending = set(_urls_without_meta(database, conn, stale_meta)) if stale_meta else set()
+        pending = len([url for url in wanted if url not in result]) + len(meta_pending)
+        if meta_pending_out is not None:
+            meta_pending_out.update(meta_pending)
         return result, pending
     finally:
         conn.close()

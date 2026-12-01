@@ -116,6 +116,28 @@ class ResolveOriginsTest(unittest.TestCase):
         self.assertEqual(result[urls[1]], 'USA')
         self.assertEqual(len(fetched), 1)
 
+    def test_known_origin_without_tags_is_read_once(self):
+        # Origine déjà en cache (ancienne lecture, sans tags) : la fiche est relue pour les tags,
+        # signalée en attente tant qu'elle ne l'est pas, puis plus jamais.
+        url = 'https://www.bedetheque.com/serie-77-BD-Ancienne.html'
+        conn = sqlite3.connect(self.db)
+        origins._ensure_cache(conn)
+        conn.execute("INSERT INTO bedetheque_origin_cache (url, origin, fetched_at) VALUES (?, 'Europe', ?)", (url, time.time() - 100))
+        conn.execute("INSERT INTO bedetheque_origin_cache (url, origin, fetched_at, meta_json) VALUES ('x', 'Europe', ?, '{}')", (time.time() - 50,))
+        conn.commit()
+        conn.close()
+        waiting = set()
+        result, pending = origins.resolve_origins(self.db, [url], None, meta_pending_out=waiting)
+        self.assertEqual((result, pending, waiting), ({url: 'Europe'}, 1, {url}))
+        fetched = []
+        page = PAGE + '<li><label>Genre : </label><span class="style-serie">Humour</span></li>'
+        with patch.object(origins, 'ORIGIN_FETCH_INTERVAL_SECONDS', 0):
+            waiting = set()
+            result, pending = origins.resolve_origins(self.db, [url], lambda u: fetched.append(u) or page, meta_pending_out=waiting)
+            self.assertEqual((pending, waiting, fetched), (0, set(), [url]))
+            origins.resolve_origins(self.db, [url], lambda u: fetched.append(u) or page)
+        self.assertEqual(fetched, [url])
+
     def test_fetch_limit_leaves_pending(self):
         urls = [f'https://www.bedetheque.com/serie-{n}-BD-X{n}.html' for n in range(1, 6)]
         with patch.object(origins, 'ORIGIN_FETCH_INTERVAL_SECONDS', 0):
