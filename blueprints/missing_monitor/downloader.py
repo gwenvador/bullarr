@@ -300,7 +300,8 @@ def mark_download_pending(title: str, client: str, series_id: Optional[int] = No
         # Une relance automatique (retry_count > 0) n'est pas un nouveau téléchargement.
         if not retry_count:
             from notifications import notify_download_added
-            notify_download_added(title, client, series_id=series_id, volume_number=volume_number)
+            notify_download_added(title, client, series_id=series_id, volume_number=volume_number,
+                                  tracking_id=download_id)
         return download_id
     except Exception as e:
         print(f"Erreur enregistrement téléchargement en attente ({client}): {e}")

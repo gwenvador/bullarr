@@ -271,8 +271,37 @@ _CLIENT_LABELS = {
 }
 
 
-def notify_download_added(title, client, series_id=None, volume_number=None):
-    """« Téléchargement ajouté », envoyée en arrière-plan : l'ajout au client (souvent un clic
+# Téléchargement lancé depuis Nouveautés : le fichier part AVANT l'ajout de la série, qui
+# est rattachée au suivi quelques secondes plus tard (attach_series_to_pending_download).
+# La notification attend ce rattachement pour porter la fiche et la couverture.
+_SERIES_WAIT_SECONDS = 60
+_SERIES_WAIT_STEP = 3
+
+
+def _wait_for_tracked_series(app, tracking_id):
+    """(series_id, volume_id, volume_number) du suivi une fois sa série rattachée, sinon None."""
+    import sqlite3
+    import time
+    deadline = time.monotonic() + _SERIES_WAIT_SECONDS
+    while True:
+        try:
+            conn = sqlite3.connect(app.config['DATABASE'], timeout=30.0)
+            try:
+                row = conn.execute('SELECT series_id, volume_id, volume_number FROM active_downloads WHERE id = ?',
+                                   (tracking_id,)).fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            row = None
+        if row and row[0]:
+            return row
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(_SERIES_WAIT_STEP)
+
+
+def notify_download_added(title, client, series_id=None, volume_number=None, tracking_id=None):
+    """« Téléchargement lancé », envoyée en arrière-plan : l'ajout au client (souvent un clic
     dans l'interface) n'attend jamais Telegram, ntfy ou les téléphones."""
     try:
         if not notification_wanted('download_added'):
@@ -285,9 +314,15 @@ def notify_download_added(title, client, series_id=None, volume_number=None):
         return
 
     def run():
+        nonlocal series_id, volume_number
         with app.app_context():
             try:
-                card = album_card(series_id, volume_number=volume_number, extra_lines=[
+                volume_id = None
+                if not series_id and tracking_id:
+                    tracked = _wait_for_tracked_series(app, tracking_id)
+                    if tracked:
+                        series_id, volume_id, volume_number = tracked[0], tracked[1], tracked[2] if tracked[2] is not None else volume_number
+                card = album_card(series_id, volume_id=volume_id, volume_number=volume_number, extra_lines=[
                     f"Client : {_CLIENT_LABELS.get(client, client)}", f"Fichier : {title}",
                 ]) if series_id else None
                 if card:

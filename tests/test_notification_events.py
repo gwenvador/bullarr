@@ -125,3 +125,26 @@ class NotificationActionTitleTests(unittest.TestCase):
         import notifications
         self.assertEqual(notifications._compose_titles(None, "Validation en attente", "⏳"),
                          ("⏳ Validation en attente", "Validation en attente"))
+
+
+class DownloadNotificationWaitsForSeriesTests(unittest.TestCase):
+    def test_series_attached_later_gets_album_card(self):
+        import notifications
+        from flask import Flask
+        app = Flask(__name__)
+        app.config["DATABASE"] = ":memory:"
+        class Inline:
+            def __init__(self, target, **kw): self.target = target
+            def start(self): self.target()
+        with app.app_context(), \
+             mock.patch("threading.Thread", Inline), \
+             mock.patch.object(notifications, "_wait_for_tracked_series", return_value=(9, 41, None)) as wait, \
+             mock.patch.object(notifications, "notification_wanted", return_value=True), \
+             mock.patch.object(notifications, "album_card", return_value={"title": "Le piéton", "message": "m", "click": "c", "photo_path": "/p.jpg"}) as card, \
+             mock.patch.object(notifications, "send_notification", return_value=(True, [])) as send:
+            notifications.notify_download_added("BD.FR.-.Pieton.cbz", "amule", tracking_id=5)
+        self.assertEqual(wait.call_args.args[1], 5)
+        self.assertEqual(card.call_args.args[0], 9)
+        self.assertEqual(card.call_args.kwargs["volume_id"], 41)
+        self.assertEqual(send.call_args.kwargs["photo_path"], "/p.jpg")
+        self.assertEqual(send.call_args.kwargs["action"], "Téléchargement lancé")
