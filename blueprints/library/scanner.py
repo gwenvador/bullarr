@@ -194,6 +194,26 @@ def _database_identity(db_path):
     return (os.path.realpath(db_path), st.st_dev, st.st_ino)
 
 
+
+_ROMAN_VALUES = {'I': 1, 'V': 5, 'X': 10}
+
+
+def _roman_to_int(text):
+    """Chiffre romain I..XXX (numéro d'intégrale) -> entier, None si ce n'en est pas un valide."""
+    total, previous = 0, 0
+    for char in reversed(text or ''):
+        value = _ROMAN_VALUES.get(char)
+        if value is None:
+            return None
+        total = total - value if value < previous else total + value
+        previous = max(previous, value)
+    canonical, rest = '', total
+    for value, symbol in ((10, 'X'), (9, 'IX'), (5, 'V'), (4, 'IV'), (1, 'I')):
+        while rest >= value:
+            canonical += symbol
+            rest -= value
+    return total if 1 <= total <= 30 and canonical == text else None
+
 class LibraryScanner:
     def __init__(self, db_path=None):
         if db_path is None:
@@ -597,7 +617,9 @@ class LibraryScanner:
                 # par la recherche série entière, sans transformer INT01/INT02 en packs.
                 # Un numéro compte 1 à 3 chiffres : « Integrale.2016-2018 » (années de
                 # parution) reste le pack complet, « Integrale 2 » une intégrale numérotée.
-                or bool(re.search(r'\bint[eé]grale\b(?!\s*[-#.]?\s*\d{1,3}(?!\d))', filename, re.IGNORECASE))
+                # « Intégrale IV » (chiffres romains) est numérotée elle aussi, pas une plage « I à III ».
+                or bool(re.search(r'\bint[eé]grale\b(?!\s*[-#.]?\s*(?:\d{1,3}(?!\d)|(?-i:[IVX]{1,5})\b(?![\s.-]*(?:à|a|-|et)[\s.-]*[IVX]+\b)))',
+                                  filename, re.IGNORECASE))
             )
         }
 
@@ -753,6 +775,13 @@ class LibraryScanner:
         
         # Nettoyer les espaces multiples
         normalized_name = re.sub(r'\s+', ' ', normalized_name).strip()
+
+        # « Intégrale IV » : numéro en chiffres romains, lu comme « Intégrale 4 » (sinon pris
+        # pour une intégrale complète, donc un pack de toute la série). Pas une plage « I à III ».
+        normalized_name = re.sub(
+            r'\b((?i:INT(?:[eé]GRALE)?))[\s.-]+([IVX]{1,5})\b(?![\s.-]*(?:à|a|-|et)[\s.-]*[IVX]+\b)',
+            lambda m: f'{m.group(1)} {_roman_to_int(m.group(2))}' if _roman_to_int(m.group(2)) else m.group(0),
+            normalized_name)
 
         integral_pattern = r'#?\bINT(?:[eé]GRALE)?[\s.-]*(\d+)?\b'
         # INTEGRALE sans numéro désigne un pack global; on ne doit jamais en
