@@ -215,6 +215,10 @@ def create_app(config_name='default'):
         from blueprints.komga.read_progress import read_progress_scheduler
         read_progress_scheduler.start(app)
 
+        # Sorties BDGest : relues chaque jour ; nouveaux albums des séries possédées ajoutés.
+        from blueprints.bdgest.routes import sorties_scheduler
+        sorties_scheduler.start(app)
+
         # Taille réelle des pages des tomes (colonne Qualité), mesurée peu à peu en fond.
         from blueprints.library.page_size import page_size_scheduler
         page_size_scheduler.start(app)

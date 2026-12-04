@@ -1576,6 +1576,13 @@ def reload_series_albums(series_id):
         _sync_bedetheque_placeholder_volumes(series_id, info, scraper)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Échec synchronisation des tomes placeholder pour la série #{series_id}: {e}")
+    # Nouveaux tomes manquants : total, tomes manquants et « complète » recalculés tout de
+    # suite (la série restait « complète 9/9 » avec un tome 10 annoncé).
+    try:
+        from blueprints.library.scanner import LibraryScanner
+        LibraryScanner(current_app.config['DATABASE']).update_series_stats(series_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Statistiques de la série #{series_id} non recalculées: {e}")
     return {'success': True, 'new_albums': [_album_label(a) for a in new_albums]}, 200
 
 

@@ -1,24 +1,70 @@
 // ===== Onglet "Sorties BDGest" (bedetheque-enrich.html) =====
 // Calendrier des sorties de https://www.bdgest.com/sorties_bd?vue=liste, par catégorie et par
-// mois (blueprints/bdgest/routes.py, /api/bdgest/sorties). Même logique que "Top 100 BDGest":
-// colonne "En bibliothèque" (série reconnue par titre) et bouton + pour l'ajouter
+// mois (blueprints/bdgest/routes.py, /api/bdgest/sorties). Plusieurs mois peuvent être cochés
+// (un appel par mois, fusionnés). Recherche album / série / éditeur, filtre éditeur, tri par date.
+// Colonne "En bibliothèque" (série reconnue par titre) et bouton + pour l'ajouter
 // (indispensableLibraryId / notifyIndispensable viennent de bedetheque-indispensables.js).
 let sortiesCategorie = 'bd';
 let sortiesItems = [];
+let sortiesErrors = [];
+let sortiesSortDesc = false;
+let sortiesPublisherFilter = '';
+let sortiesSelectedMonths = [''];   // '' = « Ces jours-ci »
 const sortiesCache = {};
 const SORTIES_MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+// Même plage que le serveur (SORTIES_MONTHS_BACK / _AHEAD) : l'année écoulée et deux mois à venir.
+const SORTIES_MONTHS_BACK = 12;
+const SORTIES_MONTHS_AHEAD = 2;
+
+function _sortiesMonthLabel(value) {
+    if (!value) return 'Ces jours-ci';
+    const [m, y] = value.split('/').map(Number);
+    return `${SORTIES_MONTHS[m - 1]} ${y}`;
+}
 
 function populateSortiesMonths() {
-    const select = document.getElementById('sorties-month-input');
-    if (select.options.length) return;
+    const panel = document.getElementById('sorties-months-panel');
+    if (panel.childElementCount) return;
     const now = new Date();
-    let html = '<option value="">Ces jours-ci</option>';
-    for (let offset = -2; offset <= 8; offset++) {
+    let html = `<label><input type="checkbox" value="" checked> Ces jours-ci</label><div class="sorties-months-sep"></div>`;
+    let lastYear = null;
+    for (let offset = SORTIES_MONTHS_AHEAD; offset >= -SORTIES_MONTHS_BACK; offset--) {
         const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+        if (d.getFullYear() !== lastYear) {
+            lastYear = d.getFullYear();
+            html += `<div class="sorties-months-year">${lastYear}</div>`;
+        }
         const value = `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-        html += `<option value="${value}">${SORTIES_MONTHS[d.getMonth()]} ${d.getFullYear()}</option>`;
+        html += `<label><input type="checkbox" value="${value}"> ${SORTIES_MONTHS[d.getMonth()]}${offset === 0 ? ' (ce mois-ci)' : ''}</label>`;
     }
-    select.innerHTML = html;
+    panel.innerHTML = html;
+    panel.addEventListener('change', event => {
+        const box = event.target;
+        if (box.type !== 'checkbox') return;
+        // « Ces jours-ci » et des mois précis ne se mélangent pas.
+        if (box.value === '' && box.checked) {
+            panel.querySelectorAll('input[value]:not([value=""])').forEach(b => { b.checked = false; });
+        } else if (box.value !== '' && box.checked) {
+            panel.querySelector('input[value=""]').checked = false;
+        }
+        const checked = [...panel.querySelectorAll('input:checked')].map(b => b.value);
+        if (!checked.length) panel.querySelector('input[value=""]').checked = true;
+        sortiesSelectedMonths = checked.length ? checked : [''];
+        _updateSortiesMonthsLabel();
+        loadSorties();
+    });
+    // Fermer la liste au clic ailleurs.
+    document.addEventListener('click', event => {
+        const details = document.getElementById('sorties-months');
+        if (details && details.open && !details.contains(event.target)) details.open = false;
+    });
+}
+
+function _updateSortiesMonthsLabel() {
+    const label = document.getElementById('sorties-months-label');
+    const months = sortiesSelectedMonths;
+    label.textContent = months.length === 1 ? _sortiesMonthLabel(months[0]) : `${months.length} mois`;
+    label.title = months.map(_sortiesMonthLabel).join(', ');
 }
 
 function openSortiesTab() {
@@ -34,26 +80,43 @@ function selectSortiesCategorie(categorie, button) {
     loadSorties();
 }
 
-async function loadSorties(force = false) {
-    const mois = document.getElementById('sorties-month-input').value;
+async function _fetchSortiesMonth(mois, force) {
     const key = `${sortiesCategorie}|${mois}`;
+    if (!force && sortiesCache[key]) return sortiesCache[key];
+    const url = `/api/bdgest/sorties?categorie=${encodeURIComponent(sortiesCategorie)}&mois=${encodeURIComponent(mois)}` + (force ? '&refresh=1' : '');
+    const data = await (await fetch(url)).json();
+    if (!data.success) throw Error(data.error);
+    sortiesCache[key] = data.items || [];
+    return sortiesCache[key];
+}
+
+let sortiesLoadToken = 0;
+
+async function loadSorties(force = false) {
+    const token = ++sortiesLoadToken;
     const box = document.getElementById('sortiesList');
-    if (!force && sortiesCache[key]) {
-        sortiesItems = sortiesCache[key];
-        renderSorties();
-        return;
-    }
+    const months = [...sortiesSelectedMonths];
     box.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-    try {
-        const url = `/api/bdgest/sorties?categorie=${encodeURIComponent(sortiesCategorie)}&mois=${encodeURIComponent(mois)}` + (force ? '&refresh=1' : '');
-        const data = await (await fetch(url)).json();
-        if (!data.success) throw Error(data.error);
-        sortiesItems = data.items || [];
-        sortiesCache[key] = sortiesItems;
-        renderSorties();
-    } catch (e) {
-        box.innerHTML = `<p class="help-text">Erreur : ${escapeHtml(e.message)}</p>`;
+    const items = [];
+    const errors = [];
+    // Un mois après l'autre : BDGest n'aime pas les rafales.
+    for (const mois of months) {
+        try {
+            items.push(...await _fetchSortiesMonth(mois, force));
+        } catch (e) {
+            errors.push(`${_sortiesMonthLabel(mois)} : ${e.message}`);
+        }
+        if (token !== sortiesLoadToken) return;
     }
+    const seen = new Set();
+    sortiesItems = items.filter(x => {
+        const key = `${x.date}|${x.url}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    sortiesErrors = errors;
+    renderSorties();
 }
 
 async function refreshSorties(button) {
@@ -65,33 +128,66 @@ async function refreshSorties(button) {
 
 function _sortiesDateLabel(iso) {
     const [y, m, d] = iso.split('-').map(Number);
-    return new Date(y, m - 1, d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+    const sameYear = y === new Date().getFullYear();
+    return new Date(y, m - 1, d).toLocaleDateString('fr-FR', sameYear
+        ? { weekday: 'short', day: 'numeric', month: 'short' }
+        : { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function _sortiesNorm(text) {
+    return (text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
 function filterSorties() {
     const ownedFilter = window.sortiesOwnedFilter || '';
+    const words = _sortiesNorm(document.getElementById('sorties-search')?.value).split(/\s+/).filter(Boolean);
+    let visible = 0;
     document.querySelectorAll('#sortiesList tbody tr').forEach(row => {
         const owned = row.querySelector('.indispensable-owned')?.dataset.owned || '';
-        row.hidden = !!ownedFilter && owned !== ownedFilter;
+        const haystack = row.dataset.search || '';
+        const publisher = row.dataset.publisher || '';
+        row.hidden = (!!ownedFilter && owned !== ownedFilter)
+            || (!!sortiesPublisherFilter && publisher !== sortiesPublisherFilter)
+            || words.some(w => !haystack.includes(w));
+        if (!row.hidden) visible += 1;
     });
+    const empty = document.getElementById('sorties-no-match');
+    if (empty) empty.hidden = visible > 0;
+}
+
+function toggleSortiesSort() {
+    sortiesSortDesc = !sortiesSortDesc;
+    renderSorties();
 }
 
 function renderSorties() {
     const box = document.getElementById('sortiesList');
+    const errorsHtml = sortiesErrors.map(e => `<p class="help-text sorties-month-error">Erreur : ${escapeHtml(e)}</p>`).join('');
     if (sortiesItems.length === 0) {
-        box.innerHTML = '<p class="help-text">Aucune sortie trouvée pour cette période.</p>';
+        box.innerHTML = errorsHtml + (sortiesErrors.length && sortiesErrors.length === sortiesSelectedMonths.length ? ''
+            : '<p class="help-text">Aucune sortie annoncée pour cette période.</p>');
         return;
     }
     const ownedFilter = window.sortiesOwnedFilter || '';
+    const order = sortiesItems.map((x, i) => i).sort((a, b) => {
+        const cmp = sortiesItems[a].date.localeCompare(sortiesItems[b].date) || a - b;
+        return sortiesSortDesc ? -cmp : cmp;
+    });
+    const publishers = [...new Set(sortiesItems.map(x => x.publisher).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+    if (sortiesPublisherFilter && !publishers.includes(sortiesPublisherFilter)) sortiesPublisherFilter = '';
     box.innerHTML = `
+        ${errorsHtml}
         ${enrichSummaryHtml(sortiesItems, x => x.already_owned, ownedFilter, 'sorties de séries possédées')}
         <table class="series-table series-table-compact series-table-with-covers enrich-table">
             <thead>
                 <tr>
-                    <th>Date</th>
+                    <th><button type="button" class="sorties-sort" onclick="toggleSortiesSort()" data-tooltip="Trier par date">Date ${sortiesSortDesc ? '↓' : '↑'}</button></th>
                     <th></th>
                     <th>Album</th>
-                    <th>Éditeur</th>
+                    <th><div class="th-filterable-row"><span class="th-filterable-label">Éditeur</span><span class="th-filterable-filter" onclick="event.stopPropagation()"><span class="th-filterable-icon" onclick="this.nextElementSibling.focus()">${svgIcon('filter')}</span><select class="series-table-filter-select th-filterable-control${sortiesPublisherFilter ? ' active' : ''}" aria-label="Filtrer par éditeur" onchange="_syncFilterControlActive(this); sortiesPublisherFilter=this.value; filterSorties()">
+                        <option value="">Tous</option>
+                        ${publishers.map(p => `<option value="${escapeHtml(p)}"${p === sortiesPublisherFilter ? ' selected' : ''}>${escapeHtml(p)}</option>`).join('')}
+                    </select></span></div></th>
                     <th><div class="th-filterable-row"><span class="th-filterable-label">En bibliothèque</span><span class="th-filterable-filter" onclick="event.stopPropagation()"><span class="th-filterable-icon" onclick="this.nextElementSibling.focus()">${svgIcon('filter')}</span><select class="series-table-filter-select th-filterable-control" aria-label="Filtrer par présence en bibliothèque" onchange="_syncFilterControlActive(this); window.sortiesOwnedFilter=this.value; filterSorties()">
                         <option value="">Tous</option>
                         <option value="1"${ownedFilter === '1' ? ' selected' : ''}>Oui</option>
@@ -101,13 +197,15 @@ function renderSorties() {
                 </tr>
             </thead>
             <tbody>
-                ${sortiesItems.map((x, i) => {
+                ${order.map(i => {
+                    const x = sortiesItems[i];
                     const titleHtml = (x.already_owned && x.series_id)
                         ? `<a class="indispensable-series-link" href="/series/${x.series_id}">${escapeHtml(x.title)}</a><a class="indispensable-source-link" href="${escapeHtml(x.url)}" target="_blank" rel="noopener" data-tooltip="Voir sur Bédéthèque">${svgIcon('external-link')}</a>`
                         : `<a class="indispensable-series-link" href="${escapeHtml(x.url)}" target="_blank" rel="noopener">${escapeHtml(x.title)}</a>`;
                     const detail = [x.volume_label, x.subtitle].filter(Boolean).join(' · ');
                     const actionHtml = x.already_owned ? enrichOpenHtml(x.series_id) : enrichAddButtonHtml(`addSortieSeries(${i}, this)`);
-                    return `<tr class="series-table-row${x.already_owned ? '' : ' indispensable-row-missing'}">
+                    const search = _sortiesNorm([x.title, x.volume_label, x.subtitle, x.publisher, x.authors].filter(Boolean).join(' '));
+                    return `<tr class="series-table-row${x.already_owned ? '' : ' indispensable-row-missing'}" data-search="${escapeHtml(search)}" data-publisher="${escapeHtml(x.publisher || '')}">
                         <td class="theme-note-cell enrich-date-cell" data-sort="${escapeHtml(x.date)}"><span class="enrich-date">${escapeHtml(_sortiesDateLabel(x.date))}</span></td>
                         <td class="theme-cover-cell">${x.cover ? `<img src="${escapeHtml(x.cover)}" alt="" loading="lazy" class="theme-cover-thumb" onclick="openCoverModal('${escapeForAttribute(x.cover)}', '${escapeForAttribute(x.title)}')" style="cursor:pointer;">` : ''}</td>
                         <td>${titleHtml}${detail ? `<div class="enrich-sub">${escapeHtml(detail)}</div>` : ''}${x.authors ? `<p class="theme-summary">${escapeHtml(x.authors)}</p>` : ''}</td>
@@ -118,6 +216,7 @@ function renderSorties() {
                 }).join('')}
             </tbody>
         </table>
+        <p class="help-text" id="sorties-no-match" hidden>Aucune sortie ne correspond à la recherche.</p>
     `;
     filterSorties();
 }
