@@ -384,13 +384,13 @@
       </ul>
       <h3>Installation dans Chrome, Edge ou Brave</h3>
       <ol class="guide-steps">
-        <li>Dans Bullarr, <em>Configuration → À propos</em> : cliquez sur le badge <strong>Chrome</strong> pour télécharger le zip.</li>
+        <li>Dans Bullarr, <em>Configuration → À propos</em> : cliquez sur le badge <strong>Extension web</strong> : le fichier proposé dépend du navigateur (zip pour Chrome, Edge, Brave ; <code>.xpi</code> pour Firefox).</li>
         <li>Décompressez-le : vous obtenez un dossier <code>bullarr-bedetheque</code>. Chrome n'accepte pas le zip lui-même (« Could not unzip extension »).</li>
         <li>Ouvrez <code>chrome://extensions</code>, activez le <em>Mode développeur</em> (en haut à droite), cliquez sur <em>Charger l'extension non empaquetée</em> et choisissez le dossier.</li>
         <li>Cliquez sur l'icône Bullarr de la barre d'outils (épinglez-la au besoin), indiquez l'adresse de votre Bullarr (par exemple <code>https://bullarr.exemple.fr</code>), puis <em>Enregistrer et tester</em>. Chrome demande une fois l'autorisation d'accéder à ce serveur.</li>
       </ol>
       <h3>Installation dans Firefox</h3>
-      <p>Téléchargez le fichier <code>.xpi</code> avec le badge <strong>Firefox</strong> de <em>Configuration → À propos</em>. Firefox n'installe pour de bon que les extensions signées par Mozilla ; celle-ci ne l'est pas, d'où deux façons de faire :</p>
+      <p>Ouvrez <em>Configuration → À propos</em> dans Firefox : le badge <strong>Extension web</strong> donne le fichier <code>.xpi</code>. Firefox n'installe pour de bon que les extensions signées par Mozilla ; celle-ci ne l'est pas, d'où deux façons de faire :</p>
       <ul>
         <li><strong>Firefox normal</strong> : ouvrez <code>about:debugging#/runtime/this-firefox</code>, cliquez sur <em>Charger un module complémentaire temporaire</em> et choisissez le <code>.xpi</code>. L'extension reste installée jusqu'à la fermeture de Firefox : à refaire à chaque démarrage.</li>
         <li><strong>Firefox Developer Edition, Nightly ou ESR</strong> : dans <code>about:config</code>, passez <code>xpinstall.signatures.required</code> à <code>false</code>, puis glissez le <code>.xpi</code> dans la fenêtre : installation permanente.</li>
