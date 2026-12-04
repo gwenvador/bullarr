@@ -45,14 +45,14 @@ def _connect():
     return conn
 
 
-def _owned(total, missing_json):
-    if not total:
-        return 0
+def _counts(owned, missing_json):
+    """total_volumes = tomes possédés (comme partout dans l'app) ; total = possédés + manquants."""
+    owned = owned or 0
     try:
         missing = json.loads(missing_json or '[]')
     except (TypeError, ValueError):
         missing = []
-    return max(total - len(missing), 0)
+    return {'owned': owned, 'total': owned + len(missing or [])}
 
 
 def _target_library(conn):
@@ -175,8 +175,8 @@ def _request_dict(row):
         'status': status, 'error': row['error'], 'created_at': row['created_at'],
         'decided_at': row['decided_at'], 'decided_by': row['decided_by'],
         'library_id': row['library_id'], 'library_name': row['library_name'],
-        # Même compte que la fiche série : tomes attendus moins tomes manquants.
-        'owned': _owned(row['total'], row['missing_json']), 'total': row['total'],
+        # Même compte que la fiche série : possédés sur possédés + manquants.
+        **_counts(row['total'], row['missing_json']),
         'cover_url': _cover_url(row) if row['series_title'] else None,
     }
 
@@ -223,8 +223,7 @@ def lookup_requests():
         for row in conn.execute(f'SELECT s.id, s.bedetheque_url, s.total_volumes, s.missing_volumes, {_COVER_COLUMNS} '
                                 f'FROM series s WHERE s.bedetheque_url IN ({marks})', urls):
             items[row['bedetheque_url']] = {'state': 'library', 'series_id': row['id'], 'cover_url': _cover_url(row),
-                                            'owned': _owned(row['total_volumes'], row['missing_volumes']),
-                                            'total': row['total_volumes']}
+                                            **_counts(row['total_volumes'], row['missing_volumes'])}
         for row in conn.execute(f'SELECT bedetheque_url, status FROM book_requests WHERE user_key = ? AND volume_id IS NULL '
                                 f"AND status IN ('pending', 'adding', 'rejected') AND bedetheque_url IN ({marks}) "
                                 f'ORDER BY id', (current_user_key(), *urls)):
@@ -316,8 +315,7 @@ def _albums_state(series_url, albums):
                                 if pending else 'absent'}
             return result
         result['series'] = {'state': 'library', 'series_id': series['id'], 'title': series['title'],
-                            'owned': _owned(series['total_volumes'], series['missing_volumes']),
-                            'total': series['total_volumes']}
+                            **_counts(series['total_volumes'], series['missing_volumes'])}
         volumes = conn.execute(
             'SELECT id, filepath, volume_number, is_integral, integral_number, is_hs, hs_number, is_episode, '
             'episode_number, is_special, special_label, is_bis, bis_suffix, comicinfo FROM volumes WHERE series_id = ?',

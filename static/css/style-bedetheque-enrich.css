@@ -453,3 +453,6 @@
 .sorties-months-panel .sorties-months-sep { height: 1px; margin: 4px 0; background: var(--color-border); }
 .sorties-months-panel .sorties-months-year { padding: 6px 8px 2px; font-size: .78em; font-weight: 600; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: .04em; }
 .sorties-month-error { margin: 0 0 8px; }
+
+/* Sorties BDGest : filtres Album et Éditeur plus larges que le 84px commun. */
+.sorties-table input.th-filterable-control.sorties-filter-wide { width: 220px; max-width: 100%; }

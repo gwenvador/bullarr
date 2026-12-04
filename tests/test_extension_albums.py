@@ -74,6 +74,8 @@ class ExtensionAlbumsTest(unittest.TestCase):
             {'url': 'https://www.bedetheque.com/BD-Kid-Paddle-Tome-99-X-1.html', 'name': '99. Inconnu'},
         ]).get_json()
         self.assertEqual(data['series']['series_id'], 10)
+        # total_volumes = possédés (3) ; le bandeau affiche possédés / (possédés + manquants).
+        self.assertEqual((data['series']['owned'], data['series']['total']), (3, 4))
         self.assertTrue(data['can_add'])
         self.assertEqual(data['albums'][T1]['owned'], True)
         self.assertEqual((data['albums'][T21]['volume_id'], data['albums'][T21]['owned']), (101, False))
