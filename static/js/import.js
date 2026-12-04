@@ -642,7 +642,7 @@ function _pendingDownloadRowHtml(pending) {
                     : `<div style="font-size:0.85em;">${svgIcon('loader-circle', 'icon-spin')} En attente...</div>`;
     return `
         <tr${hasProgress ? ` data-pending-key="${pending.id}"` : ''}>
-            <td><input type="checkbox" class="import-file-select" data-pending-id="${pending.id}" ${selectedPendingIds.has(pending.id) ? 'checked' : ''} onchange="togglePendingRowSelection(${pending.id}, this.checked)" data-tooltip="Sélectionner pour supprimer en masse"></td>
+            <td><input type="checkbox" class="import-file-select" data-pending-id="${pending.id}" ${selectedPendingIds.has(pending.id) ? 'checked' : ''} onchange="togglePendingRowSelection(${pending.id}, this.checked)" data-tooltip="Sélectionner (assigner une série, supprimer…)"></td>
             <td class="import-date-cell">${_importDateCellHtml(pending?.created_at)}</td>
             <td>${clientBadgeHtml(pending.client, pending.id)}</td>
             <td>
@@ -948,7 +948,7 @@ function _activeDownloadRowHtml({ clientKey, item }) {
         : '';
     const activeKey = _activeDownloadKey(clientKey, item);
     const selectCheckboxHtml = activeKey
-        ? `<input type="checkbox" class="import-file-select" data-active-client="${escapeForAttribute(clientKey)}" data-active-id="${escapeForAttribute(String(item.id))}" ${selectedActiveKeys.has(activeKey) ? 'checked' : ''} onchange="toggleActiveRowSelection('${escapeForAttribute(clientKey)}', '${escapeForAttribute(String(item.id))}', this.checked)" data-tooltip="Sélectionner pour supprimer en masse">`
+        ? `<input type="checkbox" class="import-file-select" data-active-client="${escapeForAttribute(clientKey)}" data-active-id="${escapeForAttribute(String(item.id))}" ${selectedActiveKeys.has(activeKey) ? 'checked' : ''} onchange="toggleActiveRowSelection('${escapeForAttribute(clientKey)}', '${escapeForAttribute(String(item.id))}', this.checked)" data-tooltip="Sélectionner (assigner une série, supprimer…)">`
         : '';
     // data-active-key: "make the update for the download a 5s but only for the
     // downloading files" - identifiant stable retrouvé par refreshDownloadingProgress
@@ -1317,9 +1317,13 @@ async function saveTrackingEdit() {
             importNotify('Erreur : ' + (data.error || 'Erreur inconnue'));
             return;
         }
+        const trackedName = (document.getElementById('tracking-edit-file-name').textContent || '').replace(/^Fichier: /, '');
+        const trackedLibrary = document.getElementById('tracking-edit-library').value;
         closeTrackingEditModal();
         if (seriesValue === '__new__') await loadAllLibraries();
         await loadActiveDownloads();
+        _rememberAssignQueueChoice(trackedLibrary, seriesId, trackedName);
+        _advanceAssignQueue();
     } catch (error) {
         importNotify('Erreur de connexion : ' + error.message);
     }
@@ -1570,6 +1574,9 @@ function updateImportStats() {
         deleteBtn.disabled = selectedCount === 0;
     }
 
+    const assignPendingBtn = document.getElementById('assign-pending-selected-btn');
+    if (assignPendingBtn) assignPendingBtn.disabled = pendingSelectedCount === 0;
+
     const convertBtn = document.getElementById('convert-selected-btn');
     if (convertBtn) {
         convertBtn.disabled = importFiles.filter(_isFileCheckedForConversion).length === 0;
@@ -1602,7 +1609,7 @@ function updateImportStats() {
     }
 }
 
-const SELECTION_ACTION_BUTTON_IDS = ['delete-selected-btn', 'pause-selected-btn', 'convert-selected-btn', 'import-btn'];
+const SELECTION_ACTION_BUTTON_IDS = ['assign-pending-selected-btn', 'delete-selected-btn', 'pause-selected-btn', 'convert-selected-btn', 'import-btn'];
 
 // Téléchargements cochés pilotables (voir controlDownload): Telegram en attente, et les
 // lignes qBittorrent/aMule en cours. paused: état actuel, pour n'envoyer que ce qui change.
@@ -1836,7 +1843,7 @@ function _incompatibleFolderRowHtml(folder, index) {
     const folderKey = _incompatibleFolderKey(folder);
     return `
         <tr style="border-bottom:1px solid #f0f0f0;">
-            <td><input type="checkbox" class="import-file-select" data-folder-key="${escapeForAttribute(folderKey)}" ${selectedIncompatibleFolderKeys.has(folderKey) ? 'checked' : ''} onchange="toggleIncompatibleFolderSelection('${escapeForAttribute(folderKey)}', this.checked)" data-tooltip="Sélectionner pour supprimer en masse"></td>
+            <td><input type="checkbox" class="import-file-select" data-folder-key="${escapeForAttribute(folderKey)}" ${selectedIncompatibleFolderKeys.has(folderKey) ? 'checked' : ''} onchange="toggleIncompatibleFolderSelection('${escapeForAttribute(folderKey)}', this.checked)" data-tooltip="Sélectionner (assigner une série, supprimer…)"></td>
             <td class="import-date-cell">—</td>
             <td>${svgIcon('ban')}</td>
             <td class="import-files-table-filename">
@@ -2698,7 +2705,7 @@ function _pendingPackGroupRowHtml({ pending, fileMatches: allFileMatches, folder
     const seriesLabel = _seriesCellHtml(pending.series_id, pending.series_title);
     return `
         <tr style="border-bottom:1px solid #f0f0f0;">
-            <td><input type="checkbox" class="import-file-select" data-pending-id="${pending.id}" ${selectedPendingIds.has(pending.id) ? 'checked' : ''} onchange="togglePendingRowSelection(${pending.id}, this.checked)" data-tooltip="Sélectionner pour supprimer en masse"></td>
+            <td><input type="checkbox" class="import-file-select" data-pending-id="${pending.id}" ${selectedPendingIds.has(pending.id) ? 'checked' : ''} onchange="togglePendingRowSelection(${pending.id}, this.checked)" data-tooltip="Sélectionner (assigner une série, supprimer…)"></td>
             <td class="import-date-cell">${_importDateCellHtml(pending?.created_at)}</td>
             <td>${clientBadgeHtml(pending.client, pending.id)}</td>
             <td class="import-files-table-filename">
@@ -3025,6 +3032,7 @@ function displayImportFiles() {
         <div class="import-files-table-footer">
             <div id="import-bulk-assign-bar" class="import-bulk-assign-bar" style="display:none;"></div>
             <span id="assign-selected-count" class="import-group-meta-text"></span>
+            <button class="btn-neutral-sm" onclick="openBulkAssignPendingDownloads()" id="assign-pending-selected-btn" disabled style="display:none;" data-tooltip="Une fenêtre par téléchargement coché, l'un après l'autre">${svgIcon('pin')} Assigner une série</button>
             <button class="btn-danger-sm" onclick="bulkDeleteSelectedImportFiles()" id="delete-selected-btn" disabled style="display:none;">${svgIcon('trash-2')} Supprimer la sélection</button>
             <button class="btn-neutral-sm" onclick="bulkControlSelectedDownloads(this.dataset.action, this)" id="pause-selected-btn" data-action="pause" disabled style="display:none;">${svgIcon('pause')} Mettre en pause</button>
             <button class="btn-neutral-sm" onclick="bulkConvertSelectedImportFiles()" id="convert-selected-btn" disabled style="display:none;">${svgIcon('refresh-cw')} Convertir en CBZ</button>
@@ -3096,7 +3104,108 @@ function clearUnassignedSelection() {
 function openBulkAssignDestinationModal() {
     const indices = _selectedFileIndicesForBulkAssignment();
     if (indices.length === 0) return;
-    openDestinationModal(indices);
+    if (indices.length === 1) return openDestinationModal(indices);
+    _startAssignQueue('file', indices);
+}
+
+// « Assigner à une série » sur plusieurs éléments cochés : une fenêtre par élément, l'une
+// après l'autre, titre « (i/n) ». Annuler passe au suivant, × arrête. La série choisie pour
+// l'élément précédent est reprise quand le nom de série deviné est le même (T01, T02…).
+let _assignQueue = null;
+const _ASSIGN_QUEUE_TITLES = {
+    file: ['select-destination-modal', 'Sélectionner la destination'],
+    tracking: ['tracking-edit-modal', 'Corriger la série / le tome suivis'],
+};
+
+function _startAssignQueue(kind, items) {
+    _assignQueue = { kind, items, pos: -1, last: null };
+    _advanceAssignQueue();
+}
+
+function stopAssignQueue() {
+    const queue = _assignQueue;
+    _assignQueue = null;
+    if (queue) _setAssignQueueTitle(queue.kind, null);
+}
+
+function _setAssignQueueTitle(kind, text) {
+    const [modalId, base] = _ASSIGN_QUEUE_TITLES[kind];
+    const title = document.querySelector(`#${modalId} .modal-title`);
+    if (title) title.textContent = text ? `${base} ${text}` : base;
+}
+
+function _assignQueueItemName(kind, item) {
+    if (kind === 'file') return importFiles[item]?.filename || '';
+    return item.title || '';
+}
+
+function _rememberAssignQueueChoice(libraryId, seriesId, name) {
+    if (!_assignQueue || seriesId == null || seriesId === '') return;
+    _assignQueue.last = { libraryId: String(libraryId || ''), seriesId: String(seriesId), guess: normalizeTitle(_seriesNameGuessFromFilename(name)) };
+}
+
+function _advanceAssignQueue() {
+    const queue = _assignQueue;
+    if (!queue) return;
+    queue.pos += 1;
+    // Éléments disparus entre-temps (importés, supprimés) : sautés.
+    while (queue.pos < queue.items.length) {
+        const item = queue.items[queue.pos];
+        if (queue.kind === 'file' ? importFiles[item] : pendingDownloads.some(p => p.id === item.id)) break;
+        queue.pos += 1;
+    }
+    if (queue.pos >= queue.items.length) {
+        stopAssignQueue();
+        return;
+    }
+    const item = queue.items[queue.pos];
+    _setAssignQueueTitle(queue.kind, `(${queue.pos + 1}/${queue.items.length})`);
+    if (queue.kind === 'file') {
+        openDestinationModal(item);
+    } else {
+        openTrackingEditModal(item.id, item.series_id ?? null, item.volume_number ?? null, item.title, {
+            is_integral: !!item.is_integral, integral_number: item.integral_number ?? null,
+            is_hs: !!item.is_hs, hs_number: item.hs_number ?? null,
+            is_episode: !!item.is_episode, episode_number: item.episode_number ?? null,
+            special_volume_id: item.is_special ? (item.volume_id ?? null) : null,
+        });
+    }
+    const last = queue.last;
+    const alreadyAssigned = queue.kind === 'file' ? !!importFiles[item].destination : item.series_id != null;
+    if (!last || alreadyAssigned || normalizeTitle(_seriesNameGuessFromFilename(_assignQueueItemName(queue.kind, item))) !== last.guess) return;
+    // Même série devinée que l'élément précédent : son choix est pré-sélectionné.
+    setTimeout(() => {
+        if (_assignQueue !== queue) return;
+        if (queue.kind === 'file') {
+            const librarySelect = document.getElementById('destination-library');
+            if (last.libraryId && librarySelect.value !== last.libraryId) { librarySelect.value = last.libraryId; loadLibrarySeries(); }
+            const seriesSelect = document.getElementById('destination-series');
+            if (![...seriesSelect.options].some(o => o.value === last.seriesId)) return;
+            seriesSelect.value = last.seriesId;
+            syncSeriesComboboxDisplay();
+            if (seriesSelect.onchange) seriesSelect.onchange.call(seriesSelect);
+        } else {
+            const librarySelect = document.getElementById('tracking-edit-library');
+            if (last.libraryId && librarySelect.value !== last.libraryId) { librarySelect.value = last.libraryId; _loadTrackingEditSeries(); }
+            const seriesSelect = document.getElementById('tracking-edit-series');
+            if (![...seriesSelect.options].some(o => o.value === last.seriesId)) return;
+            seriesSelect.value = last.seriesId;
+            syncSeriesComboboxDisplay('tracking-edit-series-search', 'tracking-edit-series');
+            _onTrackingEditSeriesChange();
+        }
+    }, 150);
+}
+
+// Bouton « Annuler » des deux fenêtres : élément suivant de la file (ou simple fermeture).
+function skipAssignQueueItem(kind) {
+    if (kind === 'file') closeDestinationModal(); else closeTrackingEditModal();
+    _advanceAssignQueue();
+}
+
+function openBulkAssignPendingDownloads() {
+    const items = _visiblePendingDownloads().filter(p => selectedPendingIds.has(p.id));
+    if (!items.length) return;
+    _startAssignQueue('tracking', items);
 }
 
 // Un fichier sans aucun numéro/type de tome reconnu (ni volume, ni intégrale, ni
@@ -4309,7 +4418,15 @@ async function assignDestination() {
 
     updateImportStats();
     displayImportFiles();
+    if (_assignQueue) {
+        const chosen = document.getElementById('destination-series').value;
+        if (/^\d+$/.test(chosen) || chosen.startsWith(PENDING_SERIES_PREFIX)) {
+            _rememberAssignQueueChoice(document.getElementById('destination-library').value, chosen,
+                importFiles[currentFileIndices[0]]?.filename);
+        }
+    }
     closeDestinationModal();
+    _advanceAssignQueue();
 }
 
 function updateFileVolume(fileIndex, value) {
@@ -4764,6 +4881,7 @@ function renderImportHistorySection(rawEvents) {
 window.onclick = function(event) {
     const modal = document.getElementById('select-destination-modal');
     if (event.target == modal) {
+        stopAssignQueue();
         closeDestinationModal();
     }
 }
