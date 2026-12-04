@@ -116,16 +116,16 @@ class AutoImportOnlyWhenNeededTest(unittest.TestCase):
         response = mock.Mock()
         response.get_json.return_value = {"completed_pending_ids": [7, 9]}
         with app.app_context(), \
-                mock.patch("blueprints.missing_monitor.downloader.get_trackable_active_downloads",
-                           return_value=[{"id": 7, "download_status": "pending", "client": "qbittorrent"}]), \
+                mock.patch("blueprints.missing_monitor.downloader.get_pending_downloads",
+                           return_value=[{"id": 7, "status": "pending", "client": "qbittorrent", "series_id": None}]), \
                 mock.patch("blueprints.activity.routes.activity_status", return_value=response), \
                 mock.patch("blueprints.missing_monitor.downloader.mark_download_completed") as completed:
             scheduler._sync_download_clients()
         self.assertEqual([c.args[0] for c in completed.call_args_list], [7, 9])
 
     def test_client_sync_is_skipped_without_pending_client_downloads(self):
-        with mock.patch("blueprints.missing_monitor.downloader.get_trackable_active_downloads",
-                        return_value=[{"id": 3, "download_status": "pending", "client": "telegram"}]), \
+        with mock.patch("blueprints.missing_monitor.downloader.get_pending_downloads",
+                        return_value=[{"id": 3, "status": "pending", "client": "telegram"}]), \
                 mock.patch("blueprints.activity.routes.activity_status") as status:
             scheduler._sync_download_clients()
         status.assert_not_called()

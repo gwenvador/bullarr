@@ -70,9 +70,12 @@ def _sync_download_clients():
     """Interroge les clients qui ont des téléchargements en attente et enregistre ceux qui
     sont terminés (même logique que le suivi d'activité affiché dans /import)."""
     try:
-        from blueprints.missing_monitor.downloader import get_trackable_active_downloads, mark_download_completed
-        if not any(r.get('download_status') == 'pending' and r.get('client') in ('amule', 'qbittorrent', 'rtorrent', 'deluge')
-                   for r in get_trackable_active_downloads()):
+        from blueprints.missing_monitor.downloader import get_pending_downloads, mark_download_completed
+        # Tous les téléchargements en attente, y compris ceux envoyés sans série (recherche
+        # Prowlarr avant d'ajouter la série) : sinon ils restaient « En attente… » pour
+        # toujours alors que le client les avait finis.
+        if not any(r.get('status') == 'pending' and r.get('client') in ('amule', 'qbittorrent', 'rtorrent', 'deluge')
+                   for r in get_pending_downloads()):
             return
         from blueprints.activity.routes import activity_status
         data = activity_status().get_json() or {}
