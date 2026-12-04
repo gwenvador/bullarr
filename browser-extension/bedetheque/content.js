@@ -105,8 +105,20 @@
     return true;
   }
 
+  // Album pas encore dans la fiche Bullarr (nouveauté) : le serveur relit la liste des albums
+  // sur Bédéthèque, puis le demande comme un tome manquant.
+  async function requestAlbum(album, badge) {
+    badge.replaceChildren(el('span', 'bullarr-pill bullarr-requested', 'Lecture de Bédéthèque…'));
+    const response = await send('requestAlbum', { series_url: seriesUrl, url: album.url, name: album.name });
+    return showVolumeResult(response, badge);
+  }
+
   async function requestVolume(info, badge) {
     const response = await send('request', { series_id: state.series.series_id, volume_id: info.volume_id });
+    return showVolumeResult(response, badge);
+  }
+
+  function showVolumeResult(response, badge) {
     if (!response.ok) {
       if (response.status === 401) loginNeeded();
       badge.replaceChildren(el('span', 'bullarr-pill bullarr-error', response.error || 'Erreur'));
@@ -176,8 +188,11 @@
       const badge = el('span', 'bullarr-album');
       badge.dataset.url = album.url;
       if (!info) {
-        badge.append(el('span', 'bullarr-pill bullarr-muted', 'Pas dans Bullarr'));
-        badge.title = 'Album absent de la fiche Bullarr (autre édition ?)';
+        const btn = button(state.can_add ? 'Ajouter à Bullarr' : 'Demander', () => requestAlbum(album, badge), 'bullarr-small');
+        btn.classList.remove('bullarr-action');
+        btn.title = 'Album pas encore dans la fiche Bullarr : relire la série sur Bédéthèque puis '
+          + (state.can_add ? 'lancer sa recherche' : 'le demander');
+        badge.append(btn);
       } else if (info.owned) {
         const a = el('a', 'bullarr-pill bullarr-owned', `✓ ${info.label}`);
         a.href = seriesHref;

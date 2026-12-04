@@ -211,15 +211,20 @@ function pfRenderApiKeys() {
                     <div class="pf-apikey-name">${pfEscape(k.name)}</div>
                     <div class="pf-apikey-meta">créée le ${pfKeyDate(k.created_at)} · ${used}</div>
                 </div>
-                <button type="button" class="pf-apikey-scope-btn" data-tooltip="Changer les droits">${pfEscape(apiScopesSummary(k.scopes, pfApiAvailable))}</button>
+                <button type="button" class="pf-apikey-scope-btn" data-tooltip="Modifier les droits">${pfEscape(apiScopesSummary(k.scopes, pfApiAvailable))}</button>
                 <div class="pf-apikey-actions">
+                    <button type="button" class="pf-apikey-edit" data-tooltip="Modifier les droits" aria-label="Modifier les droits" aria-expanded="${pfOpenScopes === k.id}">${svgIcon('pencil')}</button>
                     <button type="button" class="pf-apikey-show" data-tooltip="Afficher la clé" aria-label="Afficher la clé">${svgIcon('eye')}</button>
                     <button type="button" class="pf-apikey-copy" data-tooltip="Copier la clé" aria-label="Copier la clé">${svgIcon('copy')}</button>
                     <button type="button" class="pf-apikey-delete" data-tooltip="Supprimer la clé" aria-label="Supprimer la clé">${svgIcon('trash-2')}</button>
                 </div>
             </div>
             <code class="pf-apikey-value" hidden>${pfEscape(k.api_key)}</code>
-            <div class="api-chips pf-apikey-scopes" ${pfOpenScopes === k.id ? '' : 'hidden'}></div>
+            <div class="pf-apikey-edit-panel" ${pfOpenScopes === k.id ? '' : 'hidden'}>
+                <div class="pf-apikey-edit-title">Droits de la clé <span>· enregistrés à chaque clic</span></div>
+                <div class="api-chips pf-apikey-scopes"></div>
+                <div class="pf-apikey-edit-actions"><button type="button" class="rq-btn rq-btn-ghost pf-apikey-edit-done">Terminé</button></div>
+            </div>
         </div>`;
     }).join('') : `<div class="pf-apikeys-empty">${svgIcon('key-round')}<div><strong>Aucune clé</strong>
             <span>Créez-en une pour chaque application qui doit accéder à Bullarr.</span></div></div>`;
@@ -228,7 +233,14 @@ function pfRenderApiKeys() {
         const key = pfApiKeys.find(k => k.id === id);
         const value = card.querySelector('.pf-apikey-value');
         const scopesBox = card.querySelector('.pf-apikey-scopes');
+        const panel = card.querySelector('.pf-apikey-edit-panel');
         const scopeBtn = card.querySelector('.pf-apikey-scope-btn');
+        const editBtn = card.querySelector('.pf-apikey-edit');
+        const toggleEdit = open => {
+            panel.hidden = !open;
+            editBtn.setAttribute('aria-expanded', String(open));
+            pfOpenScopes = open ? id : null;
+        };
         card.querySelector('.pf-apikey-show').addEventListener('click', event => {
             value.hidden = !value.hidden;
             event.currentTarget.innerHTML = svgIcon(value.hidden ? 'eye' : 'eye-off');
@@ -242,10 +254,9 @@ function pfRenderApiKeys() {
             try { await pfApiKeysCall(`/api/auth/profile/api-keys/${id}`, 'DELETE'); pfMessage('pf-apikey-message', 'Clé supprimée.'); }
             catch (error) { pfMessage('pf-apikey-message', error.message, true); }
         });
-        scopeBtn.addEventListener('click', () => {
-            pfOpenScopes = scopesBox.hidden ? id : null;
-            scopesBox.hidden = !scopesBox.hidden;
-        });
+        scopeBtn.addEventListener('click', () => toggleEdit(panel.hidden));
+        editBtn.addEventListener('click', () => toggleEdit(panel.hidden));
+        card.querySelector('.pf-apikey-edit-done').addEventListener('click', () => toggleEdit(false));
         renderApiScopes(scopesBox, {scopes: key.scopes, available: pfApiAvailable}, async scopes => {
             try {
                 const response = await fetch(`/api/auth/profile/api-keys/${id}`, {
@@ -255,7 +266,7 @@ function pfRenderApiKeys() {
                 if (!response.ok || !data.success) throw new Error(data.error || 'Enregistrement impossible');
                 key.scopes = scopes.includes('full') ? null : scopes;
                 scopeBtn.textContent = apiScopesSummary(key.scopes, pfApiAvailable);
-                pfMessage('pf-apikey-message', 'Droits enregistrés.');
+                pfMessage('pf-apikey-message', `Droits de « ${key.name} » enregistrés : ${apiScopesSummary(key.scopes, pfApiAvailable)}.`);
             } catch (error) {
                 pfMessage('pf-apikey-message', error.message, true);
             }

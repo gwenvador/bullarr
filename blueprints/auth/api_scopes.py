@@ -28,7 +28,7 @@ WRITE_ENDPOINTS = {
     'metadata': {'library.update_series_manual_metadata', 'library.update_volume_manual_metadata',
                  'bedetheque.update_metadata_series', 'bedetheque.update_metadata_volume'},
     'monitor': {'missing_monitor.configure_series_monitor', 'missing_monitor.configure_library_monitor'},
-    'requests': {'library.create_request', 'library.cancel_request', 'library.lookup_requests', 'library.lookup_albums'},
+    'requests': {'library.create_request', 'library.cancel_request', 'library.lookup_requests', 'library.lookup_albums', 'library.request_album'},
 }
 # Toujours permis à une clé valide : savoir à qui elle appartient et lister les routes.
 ALWAYS_ALLOWED = {'auth.current_user', 'auth.api_docs'}

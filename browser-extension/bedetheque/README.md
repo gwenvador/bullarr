@@ -4,6 +4,7 @@ Sur les fiches série et album de bedetheque.com :
 
 - bandeau sous le titre : série déjà dans Bullarr (tomes possédés, lien vers la fiche), sinon « Ajouter à Bullarr » (administrateur) ou « Demander à Bullarr » (lecteur) ;
 - une pastille par album : ✓ possédé, « Ajouter à Bullarr » (administrateur, lance la recherche) ou « Demander » (lecteur) pour un tome manquant, « Demandé » / « Recherche en cours » ;
+- album pas encore dans la fiche Bullarr (nouveauté) : « Ajouter à Bullarr » relit la série sur Bédéthèque puis lance la recherche ;
 - série absente : « Ajouter à Bullarr » sur un album ajoute la série puis lance la recherche de cet album.
 
 ## Installation dans Chrome, Edge ou Brave

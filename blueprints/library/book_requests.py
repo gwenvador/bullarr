@@ -255,13 +255,45 @@ def lookup_albums():
     Corps : {series_url, albums: [{url, name}]} (name = libellé Bédéthèque, « 3. Titre »,
     « BO1. Best of : Daddy cool »). Réponse : la série (dans la bibliothèque ou demandée) et,
     pour chaque album reconnu, son tome Bullarr : possédé, manquant, déjà demandé."""
-    from blueprints.auth.roles import library_visible
     data = request.get_json(silent=True) or {}
     series_url = _clean_url(data.get('series_url'))
-    match = _SERIE_ID.search(series_url)
-    if not series_url.startswith(BEDETHEQUE_PREFIX) or not match:
+    if not series_url.startswith(BEDETHEQUE_PREFIX) or not _SERIE_ID.search(series_url):
         return jsonify({'success': False, 'error': 'Fiche série Bédéthèque attendue'}), 400
     albums = [a for a in (data.get('albums') or []) if isinstance(a, dict)][:400]
+    return jsonify(_albums_state(series_url, albums))
+
+
+@library_bp.route('/api/requests/album', methods=['POST'])
+def request_album():
+    """Extension Bédéthèque : « Ajouter à Bullarr » sur un album d'une série déjà présente.
+    Corps : {series_url, url, name}. Si la fiche Bullarr ne connaît pas encore l'album
+    (nouveauté), la liste des albums est relue sur Bédéthèque (« Recharger les albums ») ;
+    l'album devient un tome manquant, puis il est demandé comme POST /api/requests
+    {series_id, volume_id} (recherche lancée tout de suite pour un admin)."""
+    data = request.get_json(silent=True) or {}
+    series_url = _clean_url(data.get('series_url'))
+    album = {'url': _clean_url(data.get('url')), 'name': str(data.get('name') or '')[:300]}
+    if not series_url.startswith(BEDETHEQUE_PREFIX) or not _SERIE_ID.search(series_url) \
+            or not album['url'].startswith(BEDETHEQUE_PREFIX):
+        return jsonify({'success': False, 'error': 'Album Bédéthèque attendu'}), 400
+    state = _albums_state(series_url, [album])
+    if state['series']['state'] != 'library':
+        return jsonify({'success': False, 'error': 'Série absente de Bullarr : ajoutez d’abord la série'}), 404
+    info = state['albums'].get(album['url'])
+    if info is None:
+        from blueprints.bedetheque.routes import reload_series_albums
+        payload, status = reload_series_albums(state['series']['series_id'])
+        if status >= 400:
+            return jsonify({'success': False, 'error': payload.get('error') or 'Relecture Bédéthèque impossible'}), status
+        info = _albums_state(series_url, [album])['albums'].get(album['url'])
+    if info is None:
+        return jsonify({'success': False, 'error': 'Album introuvable dans la fiche Bédéthèque de la série'}), 404
+    return _create_volume_request({'series_id': state['series']['series_id'], 'volume_id': info['volume_id']})
+
+
+def _albums_state(series_url, albums):
+    from blueprints.auth.roles import library_visible
+    match = _SERIE_ID.search(series_url)
     key = current_user_key()
     result = {'success': True, 'can_add': (not is_reader()) or auto_approve_enabled(), 'reader': is_reader(),
               'series': None, 'albums': {}}
@@ -282,7 +314,7 @@ def lookup_albums():
                 (key, f'%/serie-{match.group(1)}-%')).fetchone()
             result['series'] = {'state': ('pending' if pending['status'] == STATUS_ADDING else pending['status'])
                                 if pending else 'absent'}
-            return jsonify(result)
+            return result
         result['series'] = {'state': 'library', 'series_id': series['id'], 'title': series['title'],
                             'owned': _owned(series['total_volumes'], series['missing_volumes']),
                             'total': series['total_volumes']}
@@ -338,7 +370,7 @@ def lookup_albums():
             continue
         result['albums'][url] = {'volume_id': vol['id'], 'label': _volume_label(vol), 'owned': bool(vol['filepath']),
                                  'requested': requested.get(vol['id'])}
-    return jsonify(result)
+    return result
 
 
 def _volume_label(vol):

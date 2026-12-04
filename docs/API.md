@@ -43,7 +43,7 @@ Quels droits donner :
 | `reading` — Suivi de lecture | Lu / non lu, avancement, listes de lecture | Lecteur externe qui renvoie l'avancement |
 | `metadata` — Métadonnées | Corriger les fiches, les relire sur Bédéthèque | Outil de correction |
 | `monitor` — Surveillance | Surveiller ou non une série ou une bibliothèque | Outil qui choisit quoi suivre |
-| `requests` — Demandes | Ajouter une série, demander un tome, chercher ou annuler une demande (`POST /api/requests`, `/api/requests/lookup`, `/api/requests/albums`) | Extension Chrome Bédéthèque : `read` + `requests` |
+| `requests` — Demandes | Ajouter une série, demander un tome, chercher ou annuler une demande (`POST /api/requests`, `/api/requests/lookup`, `/api/requests/albums`, `/api/requests/album`) | Extension Chrome Bédéthèque : `read` + `requests` |
 | `full` — Accès complet | Tout ce que permet le compte, réglages compris | Scripts d'administration |
 
 Une route hors des droits de la clé répond `403` `{"success": false, "error": "Cette clé API ne permet pas cette action (droits : …)"}`.
@@ -205,6 +205,7 @@ Un lecteur demande une série, ou un tome manquant d'une série déjà dans la b
 | `POST /api/requests` | Nouvelle demande de série : `{"url": "<adresse de la série sur bedetheque.com>", "title": "..."}`. Demande d'un tome manquant : `{"series_id": 10, "volume_id": 200}` (un tome sans fichier de la fiche série). Réponse : `status` (`pending`, `searching` = recherche lancée, `already` = tome déjà là), `volume_label`, `duplicate` si déjà demandé. Dans `GET /api/series/<id>`, chaque tome porte `requested` (`pending`, `searching`, `rejected` ou `null`) pour le compte connecté ; dans `GET /api/requests`, une demande de tome a `kind: "volume"`, `volume_id` et `volume_label`, et passe à `added` quand le fichier arrive. |
 | `POST /api/requests/lookup` | Pour des résultats Bédéthèque (`{"urls": [...]}`) : déjà dans la bibliothèque, déjà demandé. |
 | `POST /api/requests/albums` | Pour une page Bédéthèque (utilisé par l'extension Chrome) : `{"series_url": "<fiche série>", "albums": [{"url": "<fiche album>", "name": "3. Titre"}]}`. Réponse : `series` (`state` = `library` avec `series_id`, `owned`, `total`, ou `absent`, `pending`, `rejected`), `can_add` (ajout direct sans validation), et `albums` : pour chaque album reconnu, `volume_id`, `label`, `owned`, `requested`. |
+| `POST /api/requests/album` | Pour un album d'une série déjà présente (extension Chrome / Firefox) : `{"series_url": "...", "url": "<fiche album>", "name": "9. Titre"}`. Si la fiche Bullarr ne connaît pas l'album, la liste des albums est d'abord relue sur Bédéthèque. Même réponse que `POST /api/requests` avec `volume_id`. |
 | `POST /api/requests/<request_id>/approve` | Administrateur : valide et ajoute la série (`{"library_id": 2}` facultatif) ; pour une demande de tome, lance la recherche automatique de ce tome. |
 | `POST /api/requests/<request_id>/reject` | Administrateur : refuse (`{"reason": "..."}` facultatif). |
 | `DELETE /api/requests/<request_id>` | Annule une demande encore en attente. |

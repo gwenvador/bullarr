@@ -100,6 +100,36 @@ class ExtensionAlbumsTest(unittest.TestCase):
         self.login('alice', ['bullarr-admins'])
         self.assertEqual(self.lookup('https://example.com/serie-1-x.html').status_code, 400)
 
+    def test_new_album_is_reloaded_then_searched(self):
+        from unittest import mock
+        self.login('alice', ['bullarr-admins'])
+        t22 = 'https://www.bedetheque.com/BD-Kid-Paddle-Tome-22-Ice-scream-543576.html'
+
+        def reload(series_id):
+            conn = sqlite3.connect(self.db_path)
+            conn.execute("INSERT INTO volumes (id, series_id, volume_number, comicinfo) VALUES (103, ?, 22, ?)",
+                         (series_id, ci('Ice scream', t22)))
+            conn.commit()
+            conn.close()
+            return {'success': True, 'new_albums': ['22']}, 200
+
+        with mock.patch('blueprints.bedetheque.routes.reload_series_albums', side_effect=reload) as reloaded, \
+                mock.patch('blueprints.library.book_requests._start_volume_search', return_value=(True, None)) as search:
+            data = self.client.post('/api/requests/album', headers={'X-CSRF-Token': 'tok'},
+                                    json={'series_url': SERIE, 'url': t22, 'name': '22. Ice scream'}).get_json()
+        self.assertEqual((data['status'], data['volume_id']), ('searching', 103))
+        reloaded.assert_called_once_with(10)
+        search.assert_called_once()
+
+    def test_known_album_is_requested_without_reload(self):
+        from unittest import mock
+        self.login('bob')
+        with mock.patch('blueprints.bedetheque.routes.reload_series_albums') as reloaded:
+            data = self.client.post('/api/requests/album', headers={'X-CSRF-Token': 'tok'},
+                                    json={'series_url': SERIE, 'url': T21, 'name': '21. Zombie or not to be'}).get_json()
+        self.assertEqual((data['status'], data['volume_id']), ('pending', 101))
+        reloaded.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

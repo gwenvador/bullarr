@@ -57,6 +57,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'request') {
       return call('/api/requests', { method: 'POST', body: message.payload });
     }
+    if (message.type === 'requestAlbum') {
+      return call('/api/requests/album', { method: 'POST', body: message.payload });
+    }
     if (message.type === 'options') {
       await chrome.runtime.openOptionsPage();
       return { ok: true };
