@@ -3451,7 +3451,18 @@ async function restoreBackup() {
 
 // À propos: bouton « Mise à jour disponible » (vers la release) et dernières versions des applications Android et iOS,
 // affichée à côté de la version de Bullarr, la version elle-même servant de lien vers l'APK.
+// Extension Bédéthèque : un seul badge, fichier choisi selon le navigateur (.xpi pour Firefox,
+// zip à décompresser pour Chrome, Edge, Brave…).
+function setupWebExtensionBadge() {
+    const badge = document.getElementById('about-webext');
+    if (!badge || !/firefox|fxios/i.test(navigator.userAgent)) return;
+    badge.href = badge.dataset.firefox;
+    badge.setAttribute('download', `bullarr-bedetheque-firefox-v${badge.dataset.version}.xpi`);
+    badge.dataset.tooltip = "Extension pour Bédéthèque (Firefox, non signée) : about:debugging → Charger un module complémentaire temporaire → choisir le .xpi ; permanente sur Developer Edition / Nightly / ESR avec xpinstall.signatures.required à false";
+}
+
 async function loadAboutUpdates() {
+    setupWebExtensionBadge();
     const box = document.getElementById('about-update');
     if (!box) return;
     try {

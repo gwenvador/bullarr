@@ -1274,6 +1274,7 @@ input[type="checkbox"].switch-input:disabled {
     color: var(--color-text-muted); text-decoration: none; white-space: nowrap;
 }
 .about-badge strong { color: var(--color-text); font-weight: 600; }
+.about-badge-icon { width: 14px; height: 14px; flex: none; }
 .about-version-number { font-variant-numeric: tabular-nums; }
 .about-card a.about-badge-link:hover { border-color: var(--color-accent); text-decoration: none; }
 .about-update { display: contents; }

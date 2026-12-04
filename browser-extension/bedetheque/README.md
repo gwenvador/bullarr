@@ -8,7 +8,7 @@ Sur les fiches série et album de bedetheque.com :
 
 ## Installation dans Chrome, Edge ou Brave
 
-1. Télécharger le zip (Configuration → À propos → Chrome) et le décompresser.
+1. Télécharger le zip (Configuration → À propos → Extension web, depuis Chrome) et le décompresser.
 2. `chrome://extensions` → activer « Mode développeur » → « Charger l'extension non empaquetée » → choisir le dossier.
 3. Cliquer sur l'icône Bullarr : indiquer l'adresse du serveur, « Enregistrer et tester ».
 
