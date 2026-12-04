@@ -5,6 +5,8 @@ from urllib.parse import urlparse
 import requests
 from flask import current_app, jsonify, request
 
+from error_utils import error_message
+
 from encryption import decrypt, looks_encrypted, save_encrypted_json_config
 
 from . import shelfmark_bp
@@ -109,5 +111,5 @@ def shelfmark_remove():
         if not cancel_download(config, task_id):
             return jsonify({'success': False, 'error': 'Téléchargement introuvable dans Shelfmark'}), 404
     except ShelfmarkError as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 502
+        return jsonify({'success': False, 'error': error_message(exc)}), 502
     return jsonify({'success': True})

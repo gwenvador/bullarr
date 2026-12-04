@@ -1,6 +1,7 @@
 import json
 import os
 from flask import request, jsonify, current_app
+from error_utils import error_message
 from . import annas_archive_bp
 
 def load_annas_archive_config():
@@ -71,8 +72,9 @@ def shelfmark_download():
             'content_type': 'ebook',
         })
     except ShelfmarkError as exc:
-        _history(False, str(exc))
-        return jsonify({'success': False, 'error': str(exc)}), 502
+        message = error_message(exc)
+        _history(False, message)
+        return jsonify({'success': False, 'error': message}), 502
 
     from blueprints.missing_monitor.downloader import mark_download_pending
     size_bytes = data.get('size') if isinstance(data.get('size'), int) else parse_size(data.get('size_label'))

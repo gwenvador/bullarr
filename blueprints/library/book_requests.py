@@ -235,7 +235,7 @@ def lookup_requests():
 
 
 _SERIE_ID = re.compile(r'/serie-(\d+)-')
-_ALBUM_NUMBER = re.compile(r'^(\d+)\s*\.\s+(.*)$')
+_ALBUM_NUMBER = re.compile(r'^(\d+)\s*\.\s(.*)$')
 
 
 def _norm_album(text):
@@ -350,7 +350,7 @@ def _albums_state(series_url, albums):
         number_match = _ALBUM_NUMBER.match(name)
         vol = by_url.get(url)
         if vol is None and name:
-            keys = {_norm_album(name)} | ({_norm_album(number_match.group(2))} if number_match else set())
+            keys = {_norm_album(name)} | ({_norm_album(number_match.group(2).strip())} if number_match else set())
             found = [v for k in keys if k for v in by_title.get(k, [])]
             if number_match:
                 # « 3. Titre » : le titre seul est souvent commun (« Intégrale »), le numéro départage.

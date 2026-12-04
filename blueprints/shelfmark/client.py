@@ -50,11 +50,14 @@ def parse_size(value):
     """'56.6MB' -> octets (int) ; None si illisible."""
     if isinstance(value, (int, float)):
         return int(value)
-    match = re.search(r'(?i)(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB|TB)\b', str(value or ''))
-    if not match:
-        return None
+    text = str(value or '')
     factor = {'B': 1, 'KB': 1024, 'MB': 1024 ** 2, 'GB': 1024 ** 3, 'TB': 1024 ** 4}
-    return int(float(match.group(1).replace(',', '.')) * factor[match.group(2).upper()])
+    for match in re.finditer(r'\d+(?:[.,]\d+)?', text):
+        rest = text[match.end():].lstrip()
+        unit = rest[:2].upper() if rest[1:2].isalpha() else rest[:1].upper()
+        if unit in factor and not rest[len(unit):len(unit) + 1].isalnum():
+            return int(float(match.group(0).replace(',', '.')) * factor[unit])
+    return None
 
 
 def _credentials(config):
