@@ -3264,6 +3264,10 @@ async function _ensureVolumesLoadedForFiles(files) {
 // `parsed` (file.parsed, ou l'équivalent construit depuis une option choisie) ? Même
 // comparaison que le repli "Autre" de la modale Modifier (updateVolumeOverrideVisibility).
 function _volumeMatchesParsed(v, parsed) {
+    // Album précis choisi dans la liste ou reconnu par son titre côté serveur : plusieurs
+    // spéciaux / HS sans numéro partagent la même identité « vide », seul l'id les distingue
+    // (sinon « Best of : Daddy cool » retombait toujours sur le premier spécial, L'encyclo).
+    if (parsed.target_volume_id != null) return v.id === parsed.target_volume_id;
     return !!v.is_integral === !!parsed.is_integral && !!v.is_hs === !!parsed.is_hs
         && !!v.is_episode === !!parsed.is_episode
         // "Spécial" partage la même identité "vide" qu'un one-shot (voir même correctif
@@ -3386,6 +3390,7 @@ function updateFileManualVolume(fileIndex, type, rawNumber) {
     };
     file._manualVolume = true;
     file.manual_override = true;
+    file.parsed = { ...file.parsed, target_volume_id: null };
     displayImportFiles();
 }
 
@@ -3396,8 +3401,10 @@ function updateFileVolumeSlot(fileIndex, value) {
     file._manualVolume = value === 'manual';
     file.manual_override = true;
     if (value === 'none') {
-        file.parsed = { ...file.parsed, volume: null, is_integral: false, integral_number: null, is_hs: false, hs_number: null, is_episode: false, episode_number: null, is_special: false, special_label: null, tracked_volume_conflict: null };
-    } else if (value !== 'manual') {
+        file.parsed = { ...file.parsed, volume: null, is_integral: false, integral_number: null, is_hs: false, hs_number: null, is_episode: false, episode_number: null, is_special: false, special_label: null, target_volume_id: null, tracked_volume_conflict: null };
+    } else if (value === 'manual') {
+        file.parsed = { ...file.parsed, target_volume_id: null };
+    } else {
         const v = _seriesVolumesCache[file.destination.series_id][parseInt(value, 10)];
         file.parsed = {
             ...file.parsed,
@@ -3410,6 +3417,7 @@ function updateFileVolumeSlot(fileIndex, value) {
             episode_number: v.episode_number ?? null,
             is_special: !!v.is_special,
             special_label: v.special_label ?? null,
+            target_volume_id: v.id ?? null,
             tracked_volume_conflict: null,
         };
     }
@@ -3954,7 +3962,9 @@ async function updateVolumeOverrideVisibility(seriesValue, existingOverride) {
             // Cherche un tome de la liste identique à la correction déjà enregistrée -
             // sinon (ex: hors-série pas encore connu de cette série) repli sur "Autre"
             // avec le type/numéro déjà enregistrés pré-remplis.
-            const matchIndex = volumes.findIndex(v =>
+            const matchIndex = existingOverride.target_volume_id != null
+                ? volumes.findIndex(v => v.id === existingOverride.target_volume_id)
+                : volumes.findIndex(v =>
                 !!v.is_integral === !!existingOverride.is_integral &&
                 !!v.is_hs === !!existingOverride.is_hs &&
                 !!v.is_episode === !!existingOverride.is_episode &&
@@ -4054,7 +4064,8 @@ function buildVolumeOverride() {
         // lui-même être déjà classé Spécial (un autre fichier "Spécial" déjà importé
         // pour cette série).
         is_special: !!v.is_special,
-        special_label: v.special_label ?? null
+        special_label: v.special_label ?? null,
+        target_volume_id: v.id ?? null
     };
 }
 

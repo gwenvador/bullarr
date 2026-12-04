@@ -494,12 +494,23 @@ def _find_existing_volume_for_import(cursor, series_id, parsed, single_album=Fal
     # Spécial rattaché par son id (téléchargement corrigé en « Spécial », voir
     # apply_tracked_volume_and_gate) : beaucoup de spéciaux n'ont pas de libellé, la
     # recherche par special_label ci-dessous ne saurait pas lequel remplir.
-    if parsed.get('is_special') and parsed.get('target_volume_id'):
-        cursor.execute(
-            "SELECT id, filepath, file_size, format FROM volumes WHERE id = ? AND series_id = ? "
-            "AND COALESCE(is_special, 0) = 1 AND COALESCE(special_label, '') = COALESCE(?, '')",
-            (parsed['target_volume_id'], series_id, parsed.get('special_label'))
-        )
+    # Même chose pour tout album choisi dans la liste (ou reconnu par son titre, voir
+    # _refine_unnumbered_album_from_title) : HS sans numéro, spécial, one-shot…
+    if parsed.get('target_volume_id'):
+        if parsed.get('is_special'):
+            cursor.execute(
+                "SELECT id, filepath, file_size, format FROM volumes WHERE id = ? AND series_id = ? "
+                "AND COALESCE(is_special, 0) = 1 AND COALESCE(special_label, '') = COALESCE(?, '')",
+                (parsed['target_volume_id'], series_id, parsed.get('special_label'))
+            )
+        else:
+            cursor.execute(
+                "SELECT id, filepath, file_size, format FROM volumes WHERE id = ? AND series_id = ? "
+                "AND COALESCE(is_special, 0) = 0 AND COALESCE(is_hs, 0) = ? AND COALESCE(is_integral, 0) = ? "
+                "AND COALESCE(is_episode, 0) = ?",
+                (parsed['target_volume_id'], series_id, int(bool(parsed.get('is_hs'))),
+                 int(bool(parsed.get('is_integral'))), int(bool(parsed.get('is_episode'))))
+            )
         target_row = cursor.fetchone()
         if target_row:
             return target_row
@@ -5651,6 +5662,11 @@ def refine_volume_from_album_title(parsed, series_id, filename, series_title=Non
     Sato - Tome 2 » est le tome 12 (« Les 3 Formules du Professeur Satô - Tome 2 »), pas le 2.
     Seul un album dont le titre a au moins deux mots distinctifs, tous présents dans le nom,
     et qui est le seul à ce niveau de correspondance, est retenu. Modifie et retourne parsed."""
+    if (series_id and filename and parsed.get('volume') is None and not parsed.get('is_integral')
+            and not parsed.get('is_episode')):
+        _refine_unnumbered_album_from_title(parsed, series_id, filename, series_title)
+        if parsed.get('target_volume_id'):
+            return parsed
     if not series_id or not filename or parsed.get('is_integral') or parsed.get('is_hs') or parsed.get('is_episode'):
         return parsed
     file_words = _album_words(os.path.splitext(filename)[0])
@@ -5688,6 +5704,61 @@ def refine_volume_from_album_title(parsed, series_id, filename, series_title=Non
         if parsed.get('volume') != number:
             parsed['volume_from_album_title_replaced'] = parsed.get('volume')
             parsed['volume'] = number
+    return parsed
+
+
+
+# « BO1 . Best of : Daddy cool », « HS . Monsters » : code Bédéthèque devant le titre.
+_ALBUM_CODE_PREFIX = re.compile(r'^\s*[^\s.]{1,12}\s+\.\s+')
+
+
+def _refine_unnumbered_album_from_title(parsed, series_id, filename, series_title=None):
+    """Fichier sans numéro de tome (« Best of - Daddy cool », « HS - Monsters ») : rattaché à
+    l'album sans numéro de la fiche (HS, spécial, one-shot) dont tout le titre est dans le nom
+    du fichier. Plusieurs spéciaux / HS sans numéro partagent la même identité « vide » :
+    seul l'id (target_volume_id) dit lequel remplir. Modifie et retourne parsed."""
+    if parsed.get('target_volume_id'):
+        return parsed
+    file_words = _album_words(os.path.splitext(os.path.basename(filename))[0])
+    common = _album_words(series_title) | _ALBUM_TITLE_STOPWORDS
+    conn = None
+    try:
+        conn = sqlite3.connect(current_app.config['DATABASE'], timeout=30.0)
+        rows = conn.execute(
+            "SELECT id, COALESCE(is_hs, 0), hs_number, COALESCE(is_special, 0), special_label, comicinfo "
+            "FROM volumes WHERE series_id = ? AND volume_number IS NULL "
+            "AND COALESCE(is_integral, 0) = 0 AND COALESCE(is_episode, 0) = 0", (series_id,)).fetchall()
+    except sqlite3.Error:
+        return parsed
+    finally:
+        if conn:
+            conn.close()
+    hs_number = parsed.get('hs_number')
+    if parsed.get('is_hs') and hs_number is not None and any(r[1] and r[2] == hs_number for r in rows):
+        return parsed  # « HS 2 » : le numéro suffit
+    candidates = []
+    for volume_id, is_hs, row_hs_number, is_special, special_label, comicinfo in rows:
+        try:
+            title = (json.loads(comicinfo or '{}') or {}).get('title') or ''
+        except (TypeError, ValueError):
+            continue
+        words = _album_words(_ALBUM_CODE_PREFIX.sub('', title))
+        if words - common and words <= file_words:
+            candidates.append((len(words), volume_id, is_hs, row_hs_number, is_special, special_label))
+    if not candidates:
+        return parsed
+    best = max(c[0] for c in candidates)
+    top = [c for c in candidates if c[0] == best]
+    if len(top) != 1:
+        return parsed
+    _length, volume_id, is_hs, row_hs_number, is_special, special_label = top[0]
+    parsed.update({
+        'volume': None, 'is_integral': False, 'integral_number': None,
+        'is_hs': bool(is_hs), 'hs_number': row_hs_number if is_hs else None,
+        'is_episode': False, 'episode_number': None,
+        'is_special': bool(is_special), 'special_label': special_label if is_special else None,
+        'target_volume_id': volume_id,
+    })
     return parsed
 
 
@@ -5976,7 +6047,7 @@ def _append_scanned_file(filepath, import_root, filename, destination, scanner,
     manual_volume = (manual_destinations.get(filepath) or {}).get('volume_override')
     if isinstance(manual_volume, dict) and not is_container:
         for key in ('volume', 'is_integral', 'integral_number', 'is_hs', 'hs_number',
-                    'is_episode', 'episode_number', 'is_special', 'special_label'):
+                    'is_episode', 'episode_number', 'is_special', 'special_label', 'target_volume_id'):
             if key in manual_volume:
                 parsed[key] = manual_volume[key]
 
@@ -8241,7 +8312,7 @@ def _execute_import_batch(files_to_import, *, operation_type, lock_timeout, stri
                                   # correction possible: les 4 types proposés ici (Tome/
                                   # Intégrale/HS/Épisode) exigent tous un numéro qui n'existe
                                   # pas pour ce genre de fichier.
-                                  'is_special', 'special_label'):
+                                  'is_special', 'special_label', 'target_volume_id'):
                         if field in volume_override:
                             parsed_override_target[field] = volume_override[field]
 
