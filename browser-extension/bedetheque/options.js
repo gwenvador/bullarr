@@ -22,7 +22,8 @@ document.getElementById('save').addEventListener('click', async () => {
     return;
   }
   // Chrome demande une fois l’autorisation d’appeler ce serveur.
-  const granted = await chrome.permissions.request({ origins: [`${origin}/*`] }).catch(() => false);
+  // Firefox n'accorde pas d'office l'accès aux sites : bedetheque.com est redemandé avec le serveur.
+  const granted = await chrome.permissions.request({ origins: [`${origin}/*`, 'https://www.bedetheque.com/*'] }).catch(() => false);
   if (!granted) {
     show('Accès au serveur refusé', false);
     return;
