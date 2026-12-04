@@ -202,6 +202,7 @@
       <li><a href="#ai">Bullarr et IA (tags, MCP)</a></li>
       <li><a href="#api">API</a></li>
       <li><a href="#android">Application Android</a></li>
+      <li><a href="#extension-bedetheque">Extension Bédéthèque (Chrome)</a></li>
       <li><a href="#upscaling">Upscaling</a></li>
       <li><a href="#securite">Sécurité, comptes et thèmes</a></li>
     </ol>
@@ -346,7 +347,20 @@
     <section id="api">
       <h2><span class="guide-num">7</span> API</h2>
       <p>Tout ce que fait l'interface passe par une API HTTP/JSON. Envoyez une clé dans l'en-tête <code>X-Api-Key</code> :</p>
-      <p>Créez les clés dans <em>Mon profil → Clés API</em>, une par application. Chaque clé agit avec les droits du compte, réduits à ceux choisis : accès complet, lecture seule, tags, suivi de lecture, métadonnées, surveillance ou demandes.</p>
+      <p>Créez les clés dans <em>Mon profil → Clés API</em>, une par application. Chaque clé agit avec les droits du compte (un lecteur reste un lecteur), réduits à ceux cochés pour elle. Donnez à chaque clé le moins de droits possible :</p>
+      <div class="guide-table"><table>
+        <thead><tr><th>Droit</th><th>Ce qu'il permet</th><th>À cocher pour</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Lecture</strong></td><td>Consulter bibliothèques, séries, tomes, nouveautés, téléchargements (toutes les requêtes <code>GET</code>), jamais les réglages, les comptes ni les clés.</td><td>Toute application qui affiche votre bibliothèque ; à associer aux droits ci-dessous.</td></tr>
+          <tr><td><strong>Tags</strong></td><td>Modifier les tags des séries.</td><td>Un script ou une IA qui classe vos séries.</td></tr>
+          <tr><td><strong>Suivi de lecture</strong></td><td>Lu / non lu, avancement, listes de lecture.</td><td>Une liseuse ou un lecteur externe qui renvoie où vous en êtes.</td></tr>
+          <tr><td><strong>Métadonnées</strong></td><td>Corriger les fiches, les relire sur Bédéthèque.</td><td>Un outil de correction des métadonnées.</td></tr>
+          <tr><td><strong>Surveillance</strong></td><td>Surveiller ou non une série ou une bibliothèque.</td><td>Un outil qui choisit quoi suivre.</td></tr>
+          <tr><td><strong>Demandes</strong></td><td>Ajouter une série, demander un tome manquant, chercher ou annuler une demande.</td><td><a href="#extension-bedetheque">Extension Bédéthèque</a> (avec <em>Lecture</em>).</td></tr>
+          <tr><td><strong>Accès complet</strong></td><td>Tout ce que permet le compte, réglages compris.</td><td>Vos propres scripts d'administration seulement.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Une action hors des droits de la clé répond <code>403</code> avec la liste des droits de la clé ; une clé inconnue répond <code>401</code>.</p>
       <p>La page <code>/api/docs</code> de votre instance liste les routes ; <a href="https://github.com/gwenvador/bullarr/blob/main/docs/API.md">docs/API.md</a> les détaille avec des exemples <code>curl</code> et Python.</p>
     </section>
 
@@ -359,8 +373,30 @@
       </ol>
     </section>
 
+    <section id="extension-bedetheque">
+      <h2><span class="guide-num">9</span> Extension Bédéthèque (Chrome)</h2>
+      <p>Sur <a href="https://www.bedetheque.com/">bedetheque.com</a>, l'extension montre ce que vous avez déjà dans Bullarr et envoie une série ou un tome sans quitter la page. Elle marche dans Chrome, Edge, Brave et les autres navigateurs Chromium.</p>
+      <ul>
+        <li><strong>Sous le titre d'une série</strong> : « Dans Bullarr · 9/12 tomes » avec un lien vers la fiche, ou un bouton <em>Ajouter la série à Bullarr</em> (admin : ajoutée tout de suite) ou <em>Demander la série</em> (lecteur : la demande attend la validation, sauf si l'acceptation automatique est active).</li>
+        <li><strong>À côté de chaque album</strong> : ✓ possédé (lien vers la fiche) ; pour un tome manquant, <em>Ajouter à Bullarr</em> (admin : lance sa recherche) ou <em>Demander</em> (lecteur), puis « Demandé » ou « Recherche en cours ». « Pas dans Bullarr » : cet album n'est pas dans la fiche Bullarr (autre édition, par exemple).</li>
+        <li><strong>Série pas encore dans Bullarr</strong> : <em>Ajouter à Bullarr</em> sur un album ajoute la série, attend qu'elle soit lue sur Bédéthèque (jusqu'à trois minutes), puis lance la recherche de cet album. Pour un lecteur, le bouton demande la série.</li>
+        <li>Même chose sur la fiche d'un album seul.</li>
+      </ul>
+      <h3>Installation</h3>
+      <ol class="guide-steps">
+        <li>Dans Bullarr, <em>Configuration → À propos</em> : cliquez sur le badge <strong>Chrome</strong> pour télécharger le zip.</li>
+        <li>Décompressez-le : vous obtenez un dossier <code>bullarr-bedetheque</code>. Chrome n'accepte pas le zip lui-même (« Could not unzip extension »).</li>
+        <li>Ouvrez <code>chrome://extensions</code>, activez le <em>Mode développeur</em> (en haut à droite), cliquez sur <em>Charger l'extension non empaquetée</em> et choisissez le dossier.</li>
+        <li>Cliquez sur l'icône Bullarr de la barre d'outils (épinglez-la au besoin), indiquez l'adresse de votre Bullarr (par exemple <code>https://bullarr.exemple.fr</code>), puis <em>Enregistrer et tester</em>. Chrome demande une fois l'autorisation d'accéder à ce serveur.</li>
+      </ol>
+      <h3>Connexion</h3>
+      <p>Sans réglage, l'extension utilise la session Bullarr ouverte dans le même navigateur : connectez-vous à Bullarr dans un onglet, c'est tout. Ses actions sont faites avec votre compte et ses droits.</p>
+      <p>Si vous préférez ne pas dépendre de la session (session expirée, autre profil Chrome), créez une clé dans <em>Mon profil → Clés API</em> avec les seuls droits <strong>Lecture</strong> et <strong>Demandes</strong>, et collez-la dans le champ <em>Clé API</em> de l'extension. Une clé d'un compte lecteur ne fait que des demandes, à valider par un admin.</p>
+      <div class="guide-note">Le bandeau affiche « connectez-vous » : ouvrez Bullarr et connectez-vous, ou mettez une clé API. « Indiquez l'adresse de votre serveur » : l'adresse n'est pas encore réglée (icône Bullarr de la barre d'outils).</div>
+    </section>
+
     <section id="upscaling">
-      <h2><span class="guide-num">9</span> Upscaling</h2>
+      <h2><span class="guide-num">10</span> Upscaling</h2>
       <p>Les BD numérisées il y a longtemps ont souvent des pages de 1600 px ou moins, floues sur un grand écran. L'upscaling les agrandit deux fois avec un réseau de neurones fait pour le dessin : traits nets, aplats propres, artefacts JPEG effacés.</p>
       <h3>Repérer les albums concernés</h3>
       <p>Chaque couverture porte une pastille <strong>LD</strong>, <strong>SD</strong> ou <strong>HD</strong>, et la fiche d'une série indique combien de ses tomes sont en basse définition. Le seuil (1600 px par défaut) se règle dans <em>Configuration → Upscaling</em>.</p>
@@ -382,7 +418,7 @@
     </section>
 
     <section id="securite">
-      <h2><span class="guide-num">10</span> Sécurité, comptes et thèmes</h2>
+      <h2><span class="guide-num">11</span> Sécurité, comptes et thèmes</h2>
       <h3>Connexion</h3>
       <p>Sans réglage, Bullarr est ouvert à tous sur votre réseau. Activez la connexion dans <em>Configuration → Connexion</em> : comptes locaux (identifiant et mot de passe) et, en option, un bouton SSO (OIDC), avec le fournisseur choisi dans une liste (son logo apparaît sur le bouton) et un texte modifiable. Les comptes se gèrent dans <em>Configuration → Utilisateurs</em>. Les mots de passe et clés enregistrés sont chiffrés sur le disque.</p>
       <h3>Comptes et rôles</h3>
