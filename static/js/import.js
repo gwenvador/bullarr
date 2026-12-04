@@ -1074,8 +1074,46 @@ let trackingEditId = null;
 // Spécial suivi au moment d'ouvrir la modale (voir _loadTrackingEditVolumes).
 let trackingEditSpecialId = null;
 
+// Plusieurs téléchargements cochés : une seule fenêtre, une seule série pour tous ; le tome
+// de chacun est lu dans son nom (« [T02] », « Tome 2 », « - 02 - »).
+let trackingEditBulk = null;
+
+function _volumeNumberFromName(name) {
+    const text = String(name || '').replace(/[._]+/g, ' ');
+    const match = text.match(/\[\s*T(?:ome)?\s*0*(\d{1,3})\s*\]/i)
+        || text.match(/\b(?:T|Tome|Vol(?:ume)?)\s*0*(\d{1,3})\b/i)
+        || text.match(/\s-\s*0*(\d{1,3})\s*-\s/);
+    return match ? parseInt(match[1], 10) : null;
+}
+
+function openBulkAssignPendingDownloads() {
+    const items = _visiblePendingDownloads().filter(p => selectedPendingIds.has(p.id));
+    if (!items.length) return;
+    const first = items[0];
+    if (items.length === 1) {
+        return openTrackingEditModal(first.id, first.series_id ?? null, first.volume_number ?? null, first.title, {
+            is_integral: !!first.is_integral, integral_number: first.integral_number ?? null,
+            is_hs: !!first.is_hs, hs_number: first.hs_number ?? null,
+            is_episode: !!first.is_episode, episode_number: first.episode_number ?? null,
+            special_volume_id: first.is_special ? (first.volume_id ?? null) : null,
+        });
+    }
+    openTrackingEditModal(first.id, null, null, first.title);
+    trackingEditBulk = items;
+    document.querySelector('#tracking-edit-modal .modal-title').textContent = `Assigner une série (${items.length} téléchargements)`;
+    const subtitle = document.getElementById('tracking-edit-file-name');
+    subtitle.innerHTML = items.map(p => {
+        const volume = p.volume_number ?? _volumeNumberFromName(p.title);
+        return `<div>${escapeHtml(_importDisplayName(p.title))} <span style="color:var(--color-text-muted);">→ ${volume != null ? `tome ${volume}` : 'tome lu à l’import'}</span></div>`;
+    }).join('');
+    document.getElementById('tracking-edit-volume-group').style.display = 'none';
+}
+
 function openTrackingEditModal(trackingId, seriesId, volumeNumber, filename, typeMeta = null) {
     trackingEditId = trackingId;
+    trackingEditBulk = null;
+    document.querySelector('#tracking-edit-modal .modal-title').textContent = 'Corriger la série / le tome suivis';
+    document.getElementById('tracking-edit-volume-group').style.display = '';
     document.getElementById('tracking-edit-file-name').textContent = `Fichier: ${filename}`;
     _seriesComboboxHints['tracking-edit-series-search'] = filename;
     _populateTrackingEditModal(seriesId, volumeNumber, typeMeta);
@@ -1302,6 +1340,31 @@ async function saveTrackingEdit() {
         seriesId = parseInt(seriesValue, 10);
     }
 
+    if (trackingEditBulk) {
+        const items = trackingEditBulk;
+        const errors = [];
+        for (const item of items) {
+            const volume = item.volume_number ?? _volumeNumberFromName(item.title);
+            try {
+                const response = await fetch('/api/activity/update-tracking', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tracking_id: item.id, series_id: seriesId, volume_number: volume }),
+                });
+                const data = await readJsonResponse(response);
+                if (!data.success) errors.push(`${_importDisplayName(item.title)} : ${data.error || 'erreur'}`);
+            } catch (error) {
+                errors.push(`${_importDisplayName(item.title)} : ${error.message}`);
+            }
+        }
+        if (errors.length) importNotify('Erreur : ' + errors.join(' ; '));
+        items.forEach(item => selectedPendingIds.delete(item.id));
+        closeTrackingEditModal();
+        if (seriesValue === '__new__') await loadAllLibraries();
+        await loadActiveDownloads();
+        return;
+    }
+
     try {
         const response = await fetch('/api/activity/update-tracking', {
             method: 'POST',
@@ -1317,13 +1380,9 @@ async function saveTrackingEdit() {
             importNotify('Erreur : ' + (data.error || 'Erreur inconnue'));
             return;
         }
-        const trackedName = (document.getElementById('tracking-edit-file-name').textContent || '').replace(/^Fichier: /, '');
-        const trackedLibrary = document.getElementById('tracking-edit-library').value;
         closeTrackingEditModal();
         if (seriesValue === '__new__') await loadAllLibraries();
         await loadActiveDownloads();
-        _rememberAssignQueueChoice(trackedLibrary, seriesId, trackedName);
-        _advanceAssignQueue();
     } catch (error) {
         importNotify('Erreur de connexion : ' + error.message);
     }
@@ -3032,7 +3091,7 @@ function displayImportFiles() {
         <div class="import-files-table-footer">
             <div id="import-bulk-assign-bar" class="import-bulk-assign-bar" style="display:none;"></div>
             <span id="assign-selected-count" class="import-group-meta-text"></span>
-            <button class="btn-neutral-sm" onclick="openBulkAssignPendingDownloads()" id="assign-pending-selected-btn" disabled style="display:none;" data-tooltip="Une fenêtre par téléchargement coché, l'un après l'autre">${svgIcon('pin')} Assigner une série</button>
+            <button class="btn-neutral-sm" onclick="openBulkAssignPendingDownloads()" id="assign-pending-selected-btn" disabled style="display:none;" data-tooltip="Une seule série pour tous les téléchargements cochés ; le tome de chacun est lu dans son nom">${svgIcon('pin')} Assigner une série</button>
             <button class="btn-danger-sm" onclick="bulkDeleteSelectedImportFiles()" id="delete-selected-btn" disabled style="display:none;">${svgIcon('trash-2')} Supprimer la sélection</button>
             <button class="btn-neutral-sm" onclick="bulkControlSelectedDownloads(this.dataset.action, this)" id="pause-selected-btn" data-action="pause" disabled style="display:none;">${svgIcon('pause')} Mettre en pause</button>
             <button class="btn-neutral-sm" onclick="bulkConvertSelectedImportFiles()" id="convert-selected-btn" disabled style="display:none;">${svgIcon('refresh-cw')} Convertir en CBZ</button>
@@ -3104,108 +3163,7 @@ function clearUnassignedSelection() {
 function openBulkAssignDestinationModal() {
     const indices = _selectedFileIndicesForBulkAssignment();
     if (indices.length === 0) return;
-    if (indices.length === 1) return openDestinationModal(indices);
-    _startAssignQueue('file', indices);
-}
-
-// « Assigner à une série » sur plusieurs éléments cochés : une fenêtre par élément, l'une
-// après l'autre, titre « (i/n) ». Annuler passe au suivant, × arrête. La série choisie pour
-// l'élément précédent est reprise quand le nom de série deviné est le même (T01, T02…).
-let _assignQueue = null;
-const _ASSIGN_QUEUE_TITLES = {
-    file: ['select-destination-modal', 'Sélectionner la destination'],
-    tracking: ['tracking-edit-modal', 'Corriger la série / le tome suivis'],
-};
-
-function _startAssignQueue(kind, items) {
-    _assignQueue = { kind, items, pos: -1, last: null };
-    _advanceAssignQueue();
-}
-
-function stopAssignQueue() {
-    const queue = _assignQueue;
-    _assignQueue = null;
-    if (queue) _setAssignQueueTitle(queue.kind, null);
-}
-
-function _setAssignQueueTitle(kind, text) {
-    const [modalId, base] = _ASSIGN_QUEUE_TITLES[kind];
-    const title = document.querySelector(`#${modalId} .modal-title`);
-    if (title) title.textContent = text ? `${base} ${text}` : base;
-}
-
-function _assignQueueItemName(kind, item) {
-    if (kind === 'file') return importFiles[item]?.filename || '';
-    return item.title || '';
-}
-
-function _rememberAssignQueueChoice(libraryId, seriesId, name) {
-    if (!_assignQueue || seriesId == null || seriesId === '') return;
-    _assignQueue.last = { libraryId: String(libraryId || ''), seriesId: String(seriesId), guess: normalizeTitle(_seriesNameGuessFromFilename(name)) };
-}
-
-function _advanceAssignQueue() {
-    const queue = _assignQueue;
-    if (!queue) return;
-    queue.pos += 1;
-    // Éléments disparus entre-temps (importés, supprimés) : sautés.
-    while (queue.pos < queue.items.length) {
-        const item = queue.items[queue.pos];
-        if (queue.kind === 'file' ? importFiles[item] : pendingDownloads.some(p => p.id === item.id)) break;
-        queue.pos += 1;
-    }
-    if (queue.pos >= queue.items.length) {
-        stopAssignQueue();
-        return;
-    }
-    const item = queue.items[queue.pos];
-    _setAssignQueueTitle(queue.kind, `(${queue.pos + 1}/${queue.items.length})`);
-    if (queue.kind === 'file') {
-        openDestinationModal(item);
-    } else {
-        openTrackingEditModal(item.id, item.series_id ?? null, item.volume_number ?? null, item.title, {
-            is_integral: !!item.is_integral, integral_number: item.integral_number ?? null,
-            is_hs: !!item.is_hs, hs_number: item.hs_number ?? null,
-            is_episode: !!item.is_episode, episode_number: item.episode_number ?? null,
-            special_volume_id: item.is_special ? (item.volume_id ?? null) : null,
-        });
-    }
-    const last = queue.last;
-    const alreadyAssigned = queue.kind === 'file' ? !!importFiles[item].destination : item.series_id != null;
-    if (!last || alreadyAssigned || normalizeTitle(_seriesNameGuessFromFilename(_assignQueueItemName(queue.kind, item))) !== last.guess) return;
-    // Même série devinée que l'élément précédent : son choix est pré-sélectionné.
-    setTimeout(() => {
-        if (_assignQueue !== queue) return;
-        if (queue.kind === 'file') {
-            const librarySelect = document.getElementById('destination-library');
-            if (last.libraryId && librarySelect.value !== last.libraryId) { librarySelect.value = last.libraryId; loadLibrarySeries(); }
-            const seriesSelect = document.getElementById('destination-series');
-            if (![...seriesSelect.options].some(o => o.value === last.seriesId)) return;
-            seriesSelect.value = last.seriesId;
-            syncSeriesComboboxDisplay();
-            if (seriesSelect.onchange) seriesSelect.onchange.call(seriesSelect);
-        } else {
-            const librarySelect = document.getElementById('tracking-edit-library');
-            if (last.libraryId && librarySelect.value !== last.libraryId) { librarySelect.value = last.libraryId; _loadTrackingEditSeries(); }
-            const seriesSelect = document.getElementById('tracking-edit-series');
-            if (![...seriesSelect.options].some(o => o.value === last.seriesId)) return;
-            seriesSelect.value = last.seriesId;
-            syncSeriesComboboxDisplay('tracking-edit-series-search', 'tracking-edit-series');
-            _onTrackingEditSeriesChange();
-        }
-    }, 150);
-}
-
-// Bouton « Annuler » des deux fenêtres : élément suivant de la file (ou simple fermeture).
-function skipAssignQueueItem(kind) {
-    if (kind === 'file') closeDestinationModal(); else closeTrackingEditModal();
-    _advanceAssignQueue();
-}
-
-function openBulkAssignPendingDownloads() {
-    const items = _visiblePendingDownloads().filter(p => selectedPendingIds.has(p.id));
-    if (!items.length) return;
-    _startAssignQueue('tracking', items);
+    openDestinationModal(indices);
 }
 
 // Un fichier sans aucun numéro/type de tome reconnu (ni volume, ni intégrale, ni
@@ -4418,15 +4376,7 @@ async function assignDestination() {
 
     updateImportStats();
     displayImportFiles();
-    if (_assignQueue) {
-        const chosen = document.getElementById('destination-series').value;
-        if (/^\d+$/.test(chosen) || chosen.startsWith(PENDING_SERIES_PREFIX)) {
-            _rememberAssignQueueChoice(document.getElementById('destination-library').value, chosen,
-                importFiles[currentFileIndices[0]]?.filename);
-        }
-    }
     closeDestinationModal();
-    _advanceAssignQueue();
 }
 
 function updateFileVolume(fileIndex, value) {
@@ -4881,7 +4831,6 @@ function renderImportHistorySection(rawEvents) {
 window.onclick = function(event) {
     const modal = document.getElementById('select-destination-modal');
     if (event.target == modal) {
-        stopAssignQueue();
         closeDestinationModal();
     }
 }

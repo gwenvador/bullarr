@@ -121,7 +121,7 @@
     <!-- Modal de sélection de série/bibliothèque -->
     <div class="modal" id="select-destination-modal">
         <div class="modal-content">
-            <span class="close-modal" onclick="stopAssignQueue(); closeDestinationModal()">×</span>
+            <span class="close-modal" onclick="closeDestinationModal()">×</span>
             <h2 class="modal-title">Sélectionner la destination</h2>
             <p class="modal-subtitle" id="file-to-assign">Fichier: ...</p>
             
@@ -188,7 +188,7 @@
                 </div>
 
                 <div class="form-actions">
-                    <button class="btn" onclick="skipAssignQueueItem('file')">Annuler</button>
+                    <button class="btn" onclick="closeDestinationModal()">Annuler</button>
                     <button class="btn btn-success" onclick="assignDestination()">Valider</button>
                 </div>
             </div>
@@ -197,7 +197,7 @@
 
     <div class="modal" id="tracking-edit-modal">
         <div class="modal-content">
-            <span class="close-modal" onclick="stopAssignQueue(); closeTrackingEditModal()">×</span>
+            <span class="close-modal" onclick="closeTrackingEditModal()">×</span>
             <h2 class="modal-title">Corriger la série / le tome suivis</h2>
             <p class="modal-subtitle" id="tracking-edit-file-name">Fichier: ...</p>
 
@@ -260,7 +260,7 @@
                 </div>
 
                 <div class="form-actions">
-                    <button class="btn" onclick="skipAssignQueueItem('tracking')">Annuler</button>
+                    <button class="btn" onclick="closeTrackingEditModal()">Annuler</button>
                     <button class="btn btn-success" onclick="saveTrackingEdit()">Valider</button>
                 </div>
             </div>
