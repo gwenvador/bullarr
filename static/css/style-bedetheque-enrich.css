@@ -441,7 +441,7 @@
     .tab-content table.series-table-compact tbody td .theme-summary { display: none; }
 }
 
-/* Sorties BDGest : choix de plusieurs mois, recherche, tri par date. */
+/* Sorties BDGest : choix de plusieurs mois. */
 .sorties-months { position: relative; }
 .sorties-months > summary { list-style: none; cursor: pointer; min-width: 170px; white-space: nowrap; user-select: none; }
 .sorties-months > summary::-webkit-details-marker { display: none; }
@@ -452,7 +452,4 @@
 .sorties-months-panel label:hover { background: var(--color-surface-alt, rgba(127,127,127,.1)); }
 .sorties-months-panel .sorties-months-sep { height: 1px; margin: 4px 0; background: var(--color-border); }
 .sorties-months-panel .sorties-months-year { padding: 6px 8px 2px; font-size: .78em; font-weight: 600; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: .04em; }
-.sorties-search { flex: 1; min-width: 180px; max-width: 320px; }
-.sorties-sort { background: none; border: 0; padding: 0; font: inherit; font-weight: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
-.sorties-sort:hover { color: var(--color-accent); }
 .sorties-month-error { margin: 0 0 8px; }

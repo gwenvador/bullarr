@@ -1,14 +1,15 @@
 // ===== Onglet "Sorties BDGest" (bedetheque-enrich.html) =====
 // Calendrier des sorties de https://www.bdgest.com/sorties_bd?vue=liste, par catégorie et par
 // mois (blueprints/bdgest/routes.py, /api/bdgest/sorties). Plusieurs mois peuvent être cochés
-// (un appel par mois, fusionnés). Recherche album / série / éditeur, filtre éditeur, tri par date.
+// (un appel par mois, fusionnés). En-têtes comme les Indispensables : tri par date, filtres Album et Éditeur.
 // Colonne "En bibliothèque" (série reconnue par titre) et bouton + pour l'ajouter
 // (indispensableLibraryId / notifyIndispensable viennent de bedetheque-indispensables.js).
 let sortiesCategorie = 'bd';
 let sortiesItems = [];
 let sortiesErrors = [];
 let sortiesSortDesc = false;
-let sortiesPublisherFilter = '';
+let sortiesAlbumQuery = '';
+let sortiesPublisherQuery = '';
 let sortiesSelectedMonths = [''];   // '' = « Ces jours-ci »
 const sortiesCache = {};
 const SORTIES_MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -140,15 +141,16 @@ function _sortiesNorm(text) {
 
 function filterSorties() {
     const ownedFilter = window.sortiesOwnedFilter || '';
-    const words = _sortiesNorm(document.getElementById('sorties-search')?.value).split(/\s+/).filter(Boolean);
+    const albumWords = _sortiesNorm(sortiesAlbumQuery).split(/\s+/).filter(Boolean);
+    const publisherWords = _sortiesNorm(sortiesPublisherQuery).split(/\s+/).filter(Boolean);
     let visible = 0;
     document.querySelectorAll('#sortiesList tbody tr').forEach(row => {
         const owned = row.querySelector('.indispensable-owned')?.dataset.owned || '';
-        const haystack = row.dataset.search || '';
+        const album = row.dataset.search || '';
         const publisher = row.dataset.publisher || '';
         row.hidden = (!!ownedFilter && owned !== ownedFilter)
-            || (!!sortiesPublisherFilter && publisher !== sortiesPublisherFilter)
-            || words.some(w => !haystack.includes(w));
+            || albumWords.some(w => !album.includes(w))
+            || publisherWords.some(w => !publisher.includes(w));
         if (!row.hidden) visible += 1;
     });
     const empty = document.getElementById('sorties-no-match');
@@ -173,27 +175,22 @@ function renderSorties() {
         const cmp = sortiesItems[a].date.localeCompare(sortiesItems[b].date) || a - b;
         return sortiesSortDesc ? -cmp : cmp;
     });
-    const publishers = [...new Set(sortiesItems.map(x => x.publisher).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
-    if (sortiesPublisherFilter && !publishers.includes(sortiesPublisherFilter)) sortiesPublisherFilter = '';
     box.innerHTML = `
         ${errorsHtml}
         ${enrichSummaryHtml(sortiesItems, x => x.already_owned, ownedFilter, 'sorties de séries possédées')}
         <table class="series-table series-table-compact series-table-with-covers enrich-table">
             <thead>
                 <tr>
-                    <th><button type="button" class="sorties-sort" onclick="toggleSortiesSort()" data-tooltip="Trier par date">Date ${sortiesSortDesc ? '↓' : '↑'}</button></th>
+                    <th class="volume-table-sortable" onclick="toggleSortiesSort()"><div class="th-filterable-row"><span class="th-filterable-label">Date <span class="indispensable-sort-arrow active">${sortiesSortDesc ? '↓' : '↑'}</span></span></div></th>
                     <th></th>
-                    <th>Album</th>
-                    <th><div class="th-filterable-row"><span class="th-filterable-label">Éditeur</span><span class="th-filterable-filter" onclick="event.stopPropagation()"><span class="th-filterable-icon" onclick="this.nextElementSibling.focus()">${svgIcon('filter')}</span><select class="series-table-filter-select th-filterable-control${sortiesPublisherFilter ? ' active' : ''}" aria-label="Filtrer par éditeur" onchange="_syncFilterControlActive(this); sortiesPublisherFilter=this.value; filterSorties()">
-                        <option value="">Tous</option>
-                        ${publishers.map(p => `<option value="${escapeHtml(p)}"${p === sortiesPublisherFilter ? ' selected' : ''}>${escapeHtml(p)}</option>`).join('')}
-                    </select></span></div></th>
+                    <th><div class="th-filterable-row"><span class="th-filterable-label">Album</span><span class="th-filterable-filter" onclick="event.stopPropagation()"><span class="th-filterable-icon" onclick="this.nextElementSibling.focus()">${svgIcon('filter')}</span><input class="series-table-filter-input th-filterable-control${sortiesAlbumQuery ? ' active' : ''}" type="text" value="${escapeHtml(sortiesAlbumQuery)}" placeholder="Filtrer..." aria-label="Filtrer les albums" oninput="_syncFilterControlActive(this); sortiesAlbumQuery=this.value; filterSorties()"></span></div></th>
+                    <th><div class="th-filterable-row"><span class="th-filterable-label">Éditeur</span><span class="th-filterable-filter" onclick="event.stopPropagation()"><span class="th-filterable-icon" onclick="this.nextElementSibling.focus()">${svgIcon('filter')}</span><input class="series-table-filter-input th-filterable-control${sortiesPublisherQuery ? ' active' : ''}" type="text" value="${escapeHtml(sortiesPublisherQuery)}" placeholder="Filtrer..." aria-label="Filtrer par éditeur" oninput="_syncFilterControlActive(this); sortiesPublisherQuery=this.value; filterSorties()"></span></div></th>
                     <th><div class="th-filterable-row"><span class="th-filterable-label">En bibliothèque</span><span class="th-filterable-filter" onclick="event.stopPropagation()"><span class="th-filterable-icon" onclick="this.nextElementSibling.focus()">${svgIcon('filter')}</span><select class="series-table-filter-select th-filterable-control" aria-label="Filtrer par présence en bibliothèque" onchange="_syncFilterControlActive(this); window.sortiesOwnedFilter=this.value; filterSorties()">
                         <option value="">Tous</option>
                         <option value="1"${ownedFilter === '1' ? ' selected' : ''}>Oui</option>
                         <option value="0"${ownedFilter === '0' ? ' selected' : ''}>Non</option>
                     </select></span></div></th>
-                    <th>Action</th>
+                    <th class="indispensable-action-head">Action</th>
                 </tr>
             </thead>
             <tbody>
@@ -204,8 +201,8 @@ function renderSorties() {
                         : `<a class="indispensable-series-link" href="${escapeHtml(x.url)}" target="_blank" rel="noopener">${escapeHtml(x.title)}</a>`;
                     const detail = [x.volume_label, x.subtitle].filter(Boolean).join(' · ');
                     const actionHtml = x.already_owned ? enrichOpenHtml(x.series_id) : enrichAddButtonHtml(`addSortieSeries(${i}, this)`);
-                    const search = _sortiesNorm([x.title, x.volume_label, x.subtitle, x.publisher, x.authors].filter(Boolean).join(' '));
-                    return `<tr class="series-table-row${x.already_owned ? '' : ' indispensable-row-missing'}" data-search="${escapeHtml(search)}" data-publisher="${escapeHtml(x.publisher || '')}">
+                    const search = _sortiesNorm([x.title, x.volume_label, x.subtitle, x.authors].filter(Boolean).join(' '));
+                    return `<tr class="series-table-row${x.already_owned ? '' : ' indispensable-row-missing'}" data-search="${escapeHtml(search)}" data-publisher="${escapeHtml(_sortiesNorm(x.publisher))}">
                         <td class="theme-note-cell enrich-date-cell" data-sort="${escapeHtml(x.date)}"><span class="enrich-date">${escapeHtml(_sortiesDateLabel(x.date))}</span></td>
                         <td class="theme-cover-cell">${x.cover ? `<img src="${escapeHtml(x.cover)}" alt="" loading="lazy" class="theme-cover-thumb" onclick="openCoverModal('${escapeForAttribute(x.cover)}', '${escapeForAttribute(x.title)}')" style="cursor:pointer;">` : ''}</td>
                         <td>${titleHtml}${detail ? `<div class="enrich-sub">${escapeHtml(detail)}</div>` : ''}${x.authors ? `<p class="theme-summary">${escapeHtml(x.authors)}</p>` : ''}</td>
