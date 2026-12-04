@@ -1077,6 +1077,7 @@ let trackingEditSpecialId = null;
 function openTrackingEditModal(trackingId, seriesId, volumeNumber, filename, typeMeta = null) {
     trackingEditId = trackingId;
     document.getElementById('tracking-edit-file-name').textContent = `Fichier: ${filename}`;
+    _seriesComboboxHints['tracking-edit-series-search'] = filename;
     _populateTrackingEditModal(seriesId, volumeNumber, typeMeta);
     document.getElementById('tracking-edit-modal').classList.add('active');
     _refreshLibrariesInBackground(
@@ -1167,6 +1168,11 @@ function _onTrackingEditSeriesChange() {
     const newSeriesGroup = document.getElementById('tracking-edit-new-series-name-group');
     if (value === '__new__') {
         newSeriesGroup.style.display = 'block';
+        const nameInput = document.getElementById('tracking-edit-new-series-name');
+        if (!nameInput.value) {
+            nameInput.value = _seriesNameGuessFromFilename(_seriesComboboxHints['tracking-edit-series-search']);
+            nameInput.dispatchEvent(new Event('input'));
+        }
         document.getElementById('tracking-edit-volume-select').innerHTML = '<option value="">-- Tomes connus de la série --</option>';
     } else {
         newSeriesGroup.style.display = 'none';
@@ -3640,6 +3646,7 @@ function updateForceReplaceVisibility(seriesValue) {
 function _populateDestinationModal() {
     const isBulk = currentFileIndices.length > 1;
     const file = importFiles[currentFileIndices[0]];
+    _seriesComboboxHints['destination-series-search'] = isBulk ? null : file.filename;
 
     document.getElementById('force-replace-existing').checked = !isBulk && !!(file.destination && file.destination.force_replace);
     document.getElementById('file-to-assign').textContent = isBulk
@@ -3791,6 +3798,33 @@ function loadLibrarySeries() {
 // overflow-y:auto), une liste en position:absolute classique serait coupée dès qu'elle
 // dépasse la zone visible du modal.
 let _activeSeriesCombobox = null;
+// Nom du fichier (ou du téléchargement) en cours de correction, par champ de recherche :
+// les séries dont le titre figure dans ce nom sont proposées en tête de liste.
+const _seriesComboboxHints = {};
+
+function _hintWords(text) {
+    return ` ${normalizeTitle(text || '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+}
+
+// Séries de la liste dont le titre apparaît dans le nom du fichier, la plus précise d'abord.
+function _seriesSuggestedByName(options, hint) {
+    const haystack = _hintWords(hint);
+    if (haystack.trim().length < 3) return [];
+    return options
+        .map(o => ({ o, title: _hintWords(o.textContent).trim() }))
+        .filter(({ title }) => title.length >= 3 && haystack.includes(` ${title} `))
+        .sort((a, b) => b.title.length - a.title.length)
+        .map(({ o }) => o);
+}
+
+// « La.Peur.Geante.[T01].La.Revolte… » -> « La Peur Geante » : nom de série deviné pour
+// pré-remplir « Nom de la nouvelle série ».
+function _seriesNameGuessFromFilename(name) {
+    let text = String(name || '').replace(/\.(cbz|cbr|pdf|zip|rar|epub)$/i, '').replace(/[._]+/g, ' ');
+    const cut = text.search(/\s*(\[|\(|\s-\s|\b(?:T|Tome|Vol|Volume|HS|Int(?:egrale|égrale)?)\s*\d|\b(?:19|20)\d\d\b|\b\d{1,3}\b)/i);
+    if (cut > 0) text = text.slice(0, cut);
+    return text.replace(/\s+/g, ' ').trim();
+}
 
 function syncSeriesComboboxDisplay(searchId = 'destination-series-search', selectId = 'destination-series') {
     const input = document.getElementById(searchId);
@@ -3862,7 +3896,20 @@ function renderSeriesComboboxOptions(query) {
 
     const q = normalizeTitle(query || '');
     const options = [...select.options].filter(o => o.value !== '');
-    const filtered = q ? options.filter(o => normalizeTitle(o.textContent).includes(q)) : options;
+    let filtered = q ? options.filter(o => normalizeTitle(o.textContent).includes(q)) : options;
+    const hint = _seriesComboboxHints[_activeSeriesCombobox.searchId];
+    const suggested = !q && hint ? _seriesSuggestedByName(options.filter(o => !o.value.startsWith('__')), hint) : [];
+    if (suggested.length) {
+        const rest = filtered.filter(o => !suggested.includes(o));
+        const item = o => `
+        <button type="button" class="series-combobox-item${o.value === select.value ? ' active' : ''}"
+                onmousedown="event.preventDefault(); selectSeriesComboboxOption('${escapeForAttribute(o.value)}')">${escapeHtml(o.textContent)}</button>`;
+        list.innerHTML = '<div class="series-combobox-heading">D’après le nom du fichier</div>'
+            + suggested.map(item).join('')
+            + '<div class="series-combobox-heading">Toutes les séries</div>'
+            + rest.map(item).join('');
+        return;
+    }
 
     if (filtered.length === 0) {
         list.innerHTML = '<div class="series-combobox-empty">Aucune série ne correspond</div>';

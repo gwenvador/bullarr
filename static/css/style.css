@@ -2442,6 +2442,15 @@ h2 {
     background: var(--color-surface-alt);
 }
 
+.series-combobox-heading {
+    padding: 8px 12px 4px;
+    font-size: 0.75em;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-text-muted);
+}
+
 .series-combobox-empty {
     padding: 9px 12px;
     color: var(--color-text-muted);
