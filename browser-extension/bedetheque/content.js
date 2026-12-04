@@ -118,13 +118,63 @@
     return true;
   }
 
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Série absente : « Ajouter à Bullarr » sur un album ajoute d'abord la série (lecture de la
+  // fiche Bédéthèque en arrière-plan côté serveur), attend qu'elle soit là, puis lance ce tome.
+  async function addSeriesThenAlbum(album, badge) {
+    const pill = (cls, label) => badge.replaceChildren(el('span', `bullarr-pill ${cls}`, label));
+    const response = await send('request', { url: seriesUrl, title: seriesTitle });
+    if (!response.ok) {
+      if (response.status === 401) loginNeeded();
+      pill('bullarr-error', response.error || 'Erreur');
+      return true;
+    }
+    if (response.data.status === 'pending') {
+      pill('bullarr-requested', 'Série demandée');
+      setBanner('Bullarr : série demandée, en attente de validation.');
+      return true;
+    }
+    pill('bullarr-requested', 'Ajout de la série…');
+    setBanner(`Bullarr : ajout de la série en cours${response.data.library ? ` dans ${response.data.library}` : ''}…`);
+    for (let i = 0; i < 36; i += 1) {
+      const check = await send('lookup', { series_url: seriesUrl, albums: [{ url: album.url, name: album.name }] });
+      if (check.ok && check.data.series.state === 'library') {
+        await refresh();
+        const info = state.albums[album.url];
+        const fresh = document.querySelector(`.bullarr-album[data-url="${CSS.escape(album.url)}"]`) || badge;
+        if (info && !info.owned && !info.requested) await requestVolume(info, fresh);
+        return true;
+      }
+      await sleep(5000);
+    }
+    pill('bullarr-muted', 'Ajout long : rechargez la page');
+    return true;
+  }
+
   function renderAlbums() {
     document.querySelectorAll('.bullarr-album').forEach((node) => node.remove());
-    if (state?.series?.state !== 'library') return;
+    const seriesState = state?.series?.state;
+    if (seriesState === 'absent' || seriesState === 'rejected') {
+      albums.forEach((album) => {
+        const badge = el('span', 'bullarr-album');
+        badge.dataset.url = album.url;
+        const btn = button(state.can_add ? 'Ajouter à Bullarr' : 'Demander à Bullarr',
+          () => addSeriesThenAlbum(album, badge), 'bullarr-small');
+        btn.classList.remove('bullarr-action');
+        btn.title = state.can_add ? 'Ajoute la série à Bullarr puis lance la recherche de cet album'
+          : 'Demande la série (validation par un administrateur)';
+        badge.append(btn);
+        album.anchor.insertAdjacentElement(isAlbumPage ? 'beforeend' : 'afterend', badge);
+      });
+      return;
+    }
+    if (seriesState !== 'library') return;
     const seriesHref = `${server}/series/${state.series.series_id}`;
     albums.forEach((album) => {
       const info = state.albums[album.url];
       const badge = el('span', 'bullarr-album');
+      badge.dataset.url = album.url;
       if (!info) {
         badge.append(el('span', 'bullarr-pill bullarr-muted', 'Pas dans Bullarr'));
         badge.title = 'Album absent de la fiche Bullarr (autre édition ?)';
@@ -138,10 +188,10 @@
       } else if (info.requested) {
         badge.append(el('span', 'bullarr-pill bullarr-requested', info.requested === 'searching' ? 'Recherche en cours' : 'Demandé'));
       } else {
-        const label = state.can_add ? 'Rechercher' : 'Demander';
+        const label = state.can_add ? 'Ajouter à Bullarr' : 'Demander';
         const btn = button(label, () => requestVolume(info, badge), 'bullarr-small');
         btn.classList.remove('bullarr-action');
-        btn.title = `${info.label} manquant dans Bullarr`;
+        btn.title = state.can_add ? `${info.label} manquant : lancer sa recherche` : `${info.label} manquant : le demander`;
         badge.append(btn);
       }
       album.anchor.insertAdjacentElement(isAlbumPage ? 'beforeend' : 'afterend', badge);
@@ -166,7 +216,7 @@
     } else if (s.state === 'rejected') {
       setBanner('Bullarr : demande refusée.', [button('Redemander', requestSeries)]);
     } else {
-      setBanner('Pas dans Bullarr', [button(state.can_add ? 'Ajouter à Bullarr' : 'Demander à Bullarr', requestSeries)]);
+      setBanner('Pas dans Bullarr', [button(state.can_add ? 'Ajouter la série à Bullarr' : 'Demander la série', requestSeries)]);
     }
     renderAlbums();
   }

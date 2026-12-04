@@ -34,6 +34,20 @@ Règles :
 
 Chaque compte a ses propres clés, une par application. Une clé agit avec les droits du compte (rôle lecteur, bibliothèques visibles, genres masqués), réduits aux droits choisis pour elle : accès complet, lecture seule, tags, suivi de lecture, métadonnées, surveillance, demandes.
 
+Quels droits donner :
+
+| Droit (`scopes`) | Ce qu'il permet | Exemple d'usage |
+|---|---|---|
+| `read` — Lecture | Toutes les requêtes `GET` : bibliothèques, séries, tomes, nouveautés, téléchargements. Jamais les réglages, les comptes ni les clés. | Toute application qui affiche la bibliothèque |
+| `tags` — Tags | Modifier les tags des séries | Script ou IA de classement |
+| `reading` — Suivi de lecture | Lu / non lu, avancement, listes de lecture | Lecteur externe qui renvoie l'avancement |
+| `metadata` — Métadonnées | Corriger les fiches, les relire sur Bédéthèque | Outil de correction |
+| `monitor` — Surveillance | Surveiller ou non une série ou une bibliothèque | Outil qui choisit quoi suivre |
+| `requests` — Demandes | Ajouter une série, demander un tome, chercher ou annuler une demande (`POST /api/requests`, `/api/requests/lookup`, `/api/requests/albums`) | Extension Chrome Bédéthèque : `read` + `requests` |
+| `full` — Accès complet | Tout ce que permet le compte, réglages compris | Scripts d'administration |
+
+Une route hors des droits de la clé répond `403` `{"success": false, "error": "Cette clé API ne permet pas cette action (droits : …)"}`.
+
 - `GET` et `POST` `/api/auth/profile/api-keys` : lister les clés du compte connecté, en créer une avec `{"name": "...", "scopes": ["read", "tags"]}`.
 - `PUT` et `DELETE` `/api/auth/profile/api-keys/<id>` : renommer une clé ou changer ses droits, la supprimer.
 - `POST /api/auth/token` avec `{"username": "...", "password": "..."}` : un compte local obtient une clé (créée au besoin) avec son identifiant et son mot de passe. C'est ce qu'utilise l'extension Mihon / Tachiyomi. Réponses : `400` si la connexion par mot de passe n'est pas activée, `401` si les identifiants sont faux, `403` si le compte attend sa validation, `429` après trop d'échecs.
@@ -190,6 +204,7 @@ Un lecteur demande une série, ou un tome manquant d'une série déjà dans la b
 | `GET /api/requests` | Demandes, filtrables par `?status=` (par exemple `pending` ou `rejected`). Un lecteur ne voit que les siennes. |
 | `POST /api/requests` | Nouvelle demande de série : `{"url": "<adresse de la série sur bedetheque.com>", "title": "..."}`. Demande d'un tome manquant : `{"series_id": 10, "volume_id": 200}` (un tome sans fichier de la fiche série). Réponse : `status` (`pending`, `searching` = recherche lancée, `already` = tome déjà là), `volume_label`, `duplicate` si déjà demandé. Dans `GET /api/series/<id>`, chaque tome porte `requested` (`pending`, `searching`, `rejected` ou `null`) pour le compte connecté ; dans `GET /api/requests`, une demande de tome a `kind: "volume"`, `volume_id` et `volume_label`, et passe à `added` quand le fichier arrive. |
 | `POST /api/requests/lookup` | Pour des résultats Bédéthèque (`{"urls": [...]}`) : déjà dans la bibliothèque, déjà demandé. |
+| `POST /api/requests/albums` | Pour une page Bédéthèque (utilisé par l'extension Chrome) : `{"series_url": "<fiche série>", "albums": [{"url": "<fiche album>", "name": "3. Titre"}]}`. Réponse : `series` (`state` = `library` avec `series_id`, `owned`, `total`, ou `absent`, `pending`, `rejected`), `can_add` (ajout direct sans validation), et `albums` : pour chaque album reconnu, `volume_id`, `label`, `owned`, `requested`. |
 | `POST /api/requests/<request_id>/approve` | Administrateur : valide et ajoute la série (`{"library_id": 2}` facultatif) ; pour une demande de tome, lance la recherche automatique de ce tome. |
 | `POST /api/requests/<request_id>/reject` | Administrateur : refuse (`{"reason": "..."}` facultatif). |
 | `DELETE /api/requests/<request_id>` | Annule une demande encore en attente. |
