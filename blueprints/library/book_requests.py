@@ -21,8 +21,10 @@ La validation rend la main tout de suite : la lecture de la fiche Bédéthèque 
 secondes, parfois plus d'une minute) se fait dans un fil à part. En cas d'échec la demande
 revient « à valider » avec le message d'erreur, l'administrateur peut réessayer."""
 import json
+import re
 import sqlite3
 import threading
+import unicodedata
 
 from flask import current_app, jsonify, redirect, render_template, request, session
 
@@ -231,6 +233,112 @@ def lookup_requests():
     finally:
         conn.close()
     return jsonify({'success': True, 'items': items})
+
+
+_SERIE_ID = re.compile(r'/serie-(\d+)-')
+_ALBUM_NUMBER = re.compile(r'^(\d+)\s*\.\s+(.*)$')
+
+
+def _norm_album(text):
+    text = unicodedata.normalize('NFKD', text or '').encode('ascii', 'ignore').decode().lower()
+    return re.sub(r'[^a-z0-9]+', '', text)
+
+
+def _clean_url(url):
+    return (url or '').split('#')[0].split('?')[0].strip()
+
+
+@library_bp.route('/api/requests/albums', methods=['POST'])
+def lookup_albums():
+    """Extension Bédéthèque : état d'une série et de ses albums affichés sur la page.
+
+    Corps : {series_url, albums: [{url, name}]} (name = libellé Bédéthèque, « 3. Titre »,
+    « BO1. Best of : Daddy cool »). Réponse : la série (dans la bibliothèque ou demandée) et,
+    pour chaque album reconnu, son tome Bullarr : possédé, manquant, déjà demandé."""
+    from blueprints.auth.roles import library_visible
+    data = request.get_json(silent=True) or {}
+    series_url = _clean_url(data.get('series_url'))
+    match = _SERIE_ID.search(series_url)
+    if not series_url.startswith(BEDETHEQUE_PREFIX) or not match:
+        return jsonify({'success': False, 'error': 'Fiche série Bédéthèque attendue'}), 400
+    albums = [a for a in (data.get('albums') or []) if isinstance(a, dict)][:400]
+    key = current_user_key()
+    result = {'success': True, 'can_add': (not is_reader()) or auto_approve_enabled(), 'reader': is_reader(),
+              'series': None, 'albums': {}}
+    conn = _connect()
+    try:
+        series = None
+        for row in conn.execute('SELECT id, title, library_id, total_volumes, missing_volumes, bedetheque_url '
+                                'FROM series WHERE bedetheque_url LIKE ? ORDER BY id',
+                                (f'%/serie-{match.group(1)}-%',)):
+            if _SERIE_ID.search(row['bedetheque_url'] or '') and \
+                    _SERIE_ID.search(row['bedetheque_url']).group(1) == match.group(1) and library_visible(row['library_id']):
+                series = row
+                break
+        if series is None:
+            pending = conn.execute(
+                "SELECT status FROM book_requests WHERE user_key IS ? AND volume_id IS NULL AND bedetheque_url LIKE ? "
+                "AND status IN ('pending', 'adding', 'rejected') ORDER BY id DESC LIMIT 1",
+                (key, f'%/serie-{match.group(1)}-%')).fetchone()
+            result['series'] = {'state': ('pending' if pending['status'] == STATUS_ADDING else pending['status'])
+                                if pending else 'absent'}
+            return jsonify(result)
+        result['series'] = {'state': 'library', 'series_id': series['id'], 'title': series['title'],
+                            'owned': _owned(series['total_volumes'], series['missing_volumes']),
+                            'total': series['total_volumes']}
+        volumes = conn.execute(
+            'SELECT id, filepath, volume_number, is_integral, integral_number, is_hs, hs_number, is_episode, '
+            'episode_number, is_special, special_label, is_bis, bis_suffix, comicinfo FROM volumes WHERE series_id = ?',
+            (series['id'],)).fetchall()
+        requested = {row['volume_id']: row['status'] for row in conn.execute(
+            'SELECT volume_id, status FROM book_requests WHERE user_key IS ? AND series_id = ? AND volume_id IS NOT NULL '
+            'AND status IN (?, ?)', (key, series['id'], STATUS_PENDING, STATUS_SEARCHING))}
+    finally:
+        conn.close()
+
+    by_url, by_title, by_number = {}, {}, {}
+    for vol in volumes:
+        try:
+            info = json.loads(vol['comicinfo'] or '{}') or {}
+        except (TypeError, ValueError):
+            info = {}
+        web = _clean_url(info.get('web'))
+        if '/BD-' in web:
+            by_url.setdefault(web, vol)
+        title = _norm_album(info.get('title'))
+        if title:
+            by_title.setdefault(title, []).append(vol)
+        if vol['volume_number'] is not None and not (vol['is_integral'] or vol['is_hs'] or vol['is_episode']
+                                                     or vol['is_special'] or vol['is_bis']):
+            by_number.setdefault(float(vol['volume_number']), []).append(vol)
+
+    for album in albums:
+        url = _clean_url(album.get('url'))
+        if not url.startswith(BEDETHEQUE_PREFIX):
+            continue
+        name = re.sub(r'\s+', ' ', str(album.get('name') or '')).strip()
+        number_match = _ALBUM_NUMBER.match(name)
+        vol = by_url.get(url)
+        if vol is None and name:
+            keys = {_norm_album(name)} | ({_norm_album(number_match.group(2))} if number_match else set())
+            found = [v for k in keys if k for v in by_title.get(k, [])]
+            if number_match:
+                # « 3. Titre » : le titre seul est souvent commun (« Intégrale »), le numéro départage.
+                numbered = [v for v in found if v['volume_number'] is not None
+                            and float(v['volume_number']) == float(number_match.group(1))]
+                found = numbered or found
+            unique = {v['id']: v for v in found}
+            if len(unique) == 1:
+                vol = next(iter(unique.values()))
+        if vol is None and number_match:
+            same = by_number.get(float(number_match.group(1)), [])
+            if len(same) == 1:
+                vol = same[0]
+        if vol is None:
+            continue
+        result['albums'][url] = {'volume_id': vol['id'], 'label': _volume_label(vol), 'owned': bool(vol['filepath']),
+                                 'requested': requested.get(vol['id'])}
+    return jsonify(result)
 
 
 def _volume_label(vol):
