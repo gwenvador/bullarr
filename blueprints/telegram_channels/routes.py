@@ -623,7 +623,8 @@ def _annotate_already_in_library(files):
                 owned_by_series[match[0]], volume=parsed.get('volume'),
                 is_integral=parsed.get('is_integral', False), integral_number=parsed.get('integral_number'),
                 is_hs=parsed.get('is_hs', False), hs_number=parsed.get('hs_number'),
-                is_episode=parsed.get('is_episode', False), episode_number=parsed.get('episode_number')
+                is_episode=parsed.get('is_episode', False), episode_number=parsed.get('episode_number'),
+                filename=f.get('filename')
             ) if match else None
         )
     return files

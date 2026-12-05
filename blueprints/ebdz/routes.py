@@ -429,10 +429,10 @@ def latest_scrape():
             merged = {'volumes': set(), 'integrals': set(), 'hs': set(), 'episodes': set()}
             for sid in series_ids:
                 for key, values in owned_by_series[sid].items():
-                    if key == 'complete':
-                        merged['complete'] = merged.get('complete', False) or values
+                    if isinstance(values, bool):
+                        merged[key] = merged.get(key, False) or values
                     else:
-                        merged[key] |= values
+                        merged[key] = merged.get(key, set()) | values
             owned_by_thread[tid] = merged
         library_conn.close()
 
@@ -546,7 +546,7 @@ def latest_scrape():
                         owned, volume=row['volume'], is_integral=bool(row['is_integral']),
                         integral_number=row['integral_number'], is_hs=bool(row['is_hs']),
                         hs_number=row['hs_number'], is_episode=bool(row['is_episode']),
-                        episode_number=row['episode_number']
+                        episode_number=row['episode_number'], filename=row['filename']
                     ) if owned is not None else None
                 )
                 grouped[thread_id]['links'].append({
@@ -808,10 +808,10 @@ def _annotate_rss_entries(events):
         "SELECT title, series_id, volume_number, is_integral, integral_number, is_hs, hs_number, is_episode, episode_number FROM active_downloads WHERE status NOT IN ('failed', 'cancelled')"
     ).fetchall()
     series_meta = {
-        int(series_id): {'is_oneshot': bool(is_oneshot),
+        int(series_id): {'is_oneshot': bool(is_oneshot), 'title': title,
                          'total': max(int(total or 0), int(bedetheque_total or 0)) or None}
-        for series_id, is_oneshot, total, bedetheque_total in conn.execute(
-            'SELECT id, is_oneshot, total_volumes, bedetheque_total_volumes FROM series').fetchall()
+        for series_id, is_oneshot, total, bedetheque_total, title in conn.execute(
+            'SELECT id, is_oneshot, total_volumes, bedetheque_total_volumes, title FROM series').fetchall()
     }
     # Séries dont le catalogue (Bédéthèque, placeholders compris) contient une intégrale.
     series_with_integrals = {
@@ -902,6 +902,11 @@ def _annotate_rss_entries(events):
             tome_range = LibraryScanner._parse_integral_tome_range(title)
             if tome_range:
                 return ('range', tome_range)
+        if signature is None:
+            from blueprints.library.routes import bare_volume_after_title
+            bare = bare_volume_after_title(title, [series_meta.get(int(series_id), {}).get('title')])
+            if bare is not None:
+                return ('volume', bare)
         if signature is None and series_meta.get(int(series_id), {}).get('is_oneshot'):
             return ('oneshot', None)
         return signature

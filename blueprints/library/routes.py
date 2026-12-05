@@ -1825,6 +1825,7 @@ def get_owned_volume_signatures(series_ids, conn=None):
     ''', list(series_ids))
     for series_id, volume_number, is_integral, integral_number, is_hs, hs_number, is_episode, episode_number in cursor.fetchall():
         sig = result[series_id]
+        sig['any'] = True
         if is_integral and integral_number is not None:
             sig['integrals'].add(integral_number)
         elif is_hs and hs_number is not None:
@@ -1833,6 +1834,14 @@ def get_owned_volume_signatures(series_ids, conn=None):
             sig['episodes'].add(episode_number)
         elif volume_number is not None:
             sig['volumes'].add(volume_number)
+    # Titre (numéro collé au titre, voir bare_volume_after_title) et one shot (fichier sans
+    # numéro d'un one shot possédé = possédé).
+    cursor.execute(f'SELECT id, title, is_oneshot FROM series WHERE id IN ({placeholders})', list(series_ids))
+    for series_id, title, is_oneshot in cursor.fetchall():
+        if series_id in result:
+            result[series_id]['titles'] = {title} if title else set()
+            if is_oneshot:
+                result[series_id]['oneshot'] = True
     # Tomes cochés « contenus » dans le fichier d'un autre tome : possédés aussi.
     from volume_coverage import contained_volume_numbers
     contained = contained_volume_numbers(cursor, list(series_ids))
@@ -1857,8 +1866,39 @@ def get_owned_volume_signatures(series_ids, conn=None):
     return result
 
 
+_BARE_ARTICLES = {'le', 'la', 'les', 'l', 'un', 'une', 'the', 'a', 'an'}
+
+
+def _ascii_words(text):
+    text = unicodedata.normalize('NFKD', str(text or '')).encode('ascii', 'ignore').decode().lower()
+    return re.findall(r'[a-z0-9]+', text)
+
+
+def bare_volume_after_title(filename, titles):
+    """Numéro de tome écrit juste après le titre, sans « T »/« Tome » :
+    « Le.Linceul.04.L'Agitateur… » → 4 pour la série « Le linceul ». 1 à 3 chiffres
+    (une année n'est pas un tome), None si le titre n'est pas suivi d'un numéro."""
+    from urllib.parse import unquote
+    words = _ascii_words(unquote(str(filename or "")))  # %20 = espace, pas un tome
+    for title in titles or ():
+        title_words = _ascii_words(title)
+        while title_words and title_words[0] in _BARE_ARTICLES:
+            title_words = title_words[1:]
+        size = len(title_words)
+        if not size:
+            continue
+        for i in range(len(words) - size):
+            if words[i:i + size] != title_words:
+                continue
+            token = words[i + size]
+            if token.isdigit() and len(token) <= 3 and int(token) > 0:
+                return int(token)
+    return None
+
+
 def volume_possession_status(owned, volume=None, is_integral=False, integral_number=None,
-                              is_hs=False, hs_number=None, is_episode=False, episode_number=None):
+                              is_hs=False, hs_number=None, is_episode=False, episode_number=None,
+                              filename=None):
     """True si ce numéro (tome/intégrale/HS/épisode - un seul de ces 4 signaux doit être
     renseigné, priorité intégrale > HS > épisode > tome classique puisqu'un fichier ne
     peut être qu'une seule de ces natures à la fois) est déjà possédé dans `owned` (voir
@@ -1870,8 +1910,13 @@ def volume_possession_status(owned, volume=None, is_integral=False, integral_num
         return hs_number in owned['hs']
     if is_episode and episode_number is not None:
         return episode_number in owned['episodes']
+    if volume is None and not is_integral and not is_hs and not is_episode and filename:
+        volume = bare_volume_after_title(filename, owned.get('titles'))
     if volume is not None:
         return volume in owned['volumes']
+    if not is_integral and not is_hs and not is_episode and owned.get('oneshot'):
+        # One shot sans numéro : le posséder, c'est posséder ce fichier.
+        return bool(owned.get('any'))
     return None
 
 
