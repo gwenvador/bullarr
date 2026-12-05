@@ -142,6 +142,48 @@ function initThemeToggle() {
     _updateHeaderThemeToggle(getTheme());
 }
 
+// « Ouvrir dans l'appli » (Android seulement) : l'APK public ne reçoit pas les liens https
+// du serveur (App Links liés à l'hôte de chaque installation) ; il ouvre en revanche
+// bullarr://<même chemin que la page> (bullarr://series/12, bullarr://import…).
+// bullarr://auth est réservé au retour SSO de l'appli.
+function _openInAppUrl() {
+    const path = (location.pathname || '/').replace(/^\/+/, '').replace(/\/+$/, '');
+    if (/^(auth|login|logout)(\/|$)/.test(path)) return null;
+    return `bullarr://${path}`;
+}
+
+function initOpenInAppButton() {
+    if (!/Android/i.test(navigator.userAgent || '')) return;
+    const headerContent = document.querySelector('.header-content');
+    const url = _openInAppUrl();
+    if (!headerContent || !url || document.querySelector('.header-open-app')) return;
+    const link = document.createElement('a');
+    link.className = 'header-search-btn header-open-app';
+    link.href = url;
+    link.setAttribute('data-tooltip', "Ouvrir dans l'appli Bullarr");
+    link.setAttribute('aria-label', "Ouvrir dans l'appli Bullarr");
+    link.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>';
+    // Appli absente : le lien ne fait rien. Si la page est toujours au premier plan peu après,
+    // on indique où l'installer.
+    link.addEventListener('click', () => {
+        setTimeout(() => {
+            if (document.visibilityState !== 'visible' || document.querySelector('.open-app-hint')) return;
+            const hint = document.createElement('div');
+            hint.className = 'open-app-hint';
+            hint.innerHTML = "L'appli Bullarr ne s'est pas ouverte ? <a href=\"https://gwenvador.github.io/bullarr-android/repo/\" target=\"_blank\" rel=\"noopener noreferrer\">L'installer (F-Droid)</a> ou <a href=\"https://github.com/gwenvador/bullarr-android/releases/latest\" target=\"_blank\" rel=\"noopener noreferrer\">télécharger l'APK</a>.";
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.textContent = '×';
+            close.setAttribute('aria-label', 'Fermer');
+            close.addEventListener('click', () => hint.remove());
+            hint.appendChild(close);
+            document.body.appendChild(hint);
+            setTimeout(() => hint.remove(), 12000);
+        }, 1500);
+    });
+    headerContent.insertBefore(link, headerContent.querySelector('.header-theme-toggle'));
+}
+
 function _updateHeaderThemeToggle(mode) {
     const btn = document.querySelector('.header-theme-toggle');
     if (!btn) return;
@@ -1024,6 +1066,7 @@ document.addEventListener('DOMContentLoaded', function() {
     initMobileNav(navLinks);
     initHeaderSearch();
     initThemeToggle();
+    initOpenInAppButton();
     // #settings-nav-subgroup (Indexeurs/Clients/Notifications.../Backup, premier niveau de
     // Configuration) exclu de `navLinks` ci-dessus car son état actif est géré par
     // switchTab(), pas par le chemin de la page (voir commentaire plus haut) - mais la

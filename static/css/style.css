@@ -6240,3 +6240,14 @@ a.history-source-link .icon { width: 12px; height: 12px; }
 #nouveautes-events-body .badge-monitored svg { width: 15px; height: 15px; }
 #nouveautes-events-body .nouveautes-series-group-head .badge-monitored { margin-left: 2px; }
 #nouveautes-events-body .nouveautes-actions-cell > div > .badge-monitored { width: 32px; height: 32px; border-radius: 9px; }
+
+/* « Ouvrir dans l'appli » (Android) : aide affichée quand l'appli ne s'est pas ouverte. */
+.header-open-app { display: inline-flex; align-items: center; justify-content: center; color: inherit; text-decoration: none; }
+.open-app-hint {
+    position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 3000;
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px;
+    background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .18); font-size: .9em;
+}
+.open-app-hint a { color: var(--color-accent); font-weight: 600; }
+.open-app-hint button { margin-left: auto; background: none; border: 0; font-size: 1.3em; line-height: 1; color: var(--color-text-muted); cursor: pointer; }
