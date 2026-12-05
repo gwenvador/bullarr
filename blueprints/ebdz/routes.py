@@ -589,11 +589,13 @@ def latest_scrape():
                     thread['bedetheque_title'] = catalog.get('title')
                     thread['bedetheque_url'] = catalog.get('url')
 
+        from blueprints.bedetheque.origins import known_origins_for
         return jsonify({
             'success': True,
             'total_sessions': len(sessions),
             'sessions': sessions,
-            'has_more': has_more
+            'has_more': has_more,
+            'origins': known_origins_for(current_app.config.get('DATABASE'), sessions),
         })
 
     except Exception as e:
@@ -1597,6 +1599,8 @@ def rss_latest():
     # refreshing : un flux est en cours d'actualisation en arrière-plan (la page redemande bientôt).
     refreshing = _rss_reannotation_in_progress() or any(e.get('annotation_pending') for e in events) or any(
         _rss_refresh_in_progress(feed, cache_path) for feed, _cached, _error in snapshots)
+    from blueprints.bedetheque.origins import known_origins_for
     return jsonify({'success': True, 'entries': events, 'errors': errors, 'feeds': feed_states,
+                    'origins': known_origins_for(current_app.config.get('DATABASE'), events),
                     'refreshing': refreshing,
                     'genres': load_genres(current_app.config['RSS_CONFIG_FILE'])})

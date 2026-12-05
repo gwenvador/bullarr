@@ -681,7 +681,10 @@ def latest():
     limit = request.args.get('limit', type=int)
     older_than_days = request.args.get('older_than_days', type=int)
     files = get_latest_files(days=days, limit=limit, older_than_days=older_than_days)
-    return jsonify({'success': True, 'files': _annotate_already_in_library(files)})
+    files = _annotate_already_in_library(files)
+    from blueprints.bedetheque.origins import known_origins_for
+    return jsonify({'success': True, 'files': files,
+                    'origins': known_origins_for(current_app.config.get('DATABASE'), files)})
 
 
 def search_telegram_files_local(query, limit=100):

@@ -392,3 +392,41 @@ def resolve_origins(database, urls, fetch_page=None, fetch_limit=6, meta_pending
         return result, pending
     finally:
         conn.close()
+
+
+def _collect_bedetheque_urls(payload, found):
+    if isinstance(payload, dict):
+        for key in ('bedetheque_url', 'matched_bedetheque_url'):
+            url = payload.get(key)
+            if isinstance(url, str) and url:
+                found.append(url)
+        for value in payload.values():
+            if isinstance(value, (dict, list)):
+                _collect_bedetheque_urls(value, found)
+    elif isinstance(payload, list):
+        for value in payload:
+            _collect_bedetheque_urls(value, found)
+    return found
+
+
+def known_origins_for(database, payload):
+    """Genre (origine BD/Comics/Manga) et tags déjà connus des fiches Bédéthèque citées dans
+    ``payload`` (clés « bedetheque_url »), sans aucune lecture du site : Nouveautés les
+    affiche dès le chargement au lieu d'attendre POST /api/bedetheque/origins. Même forme
+    que la réponse de /origins : {url: {"origin", "kind", "meta"}} ; les fiches inconnues
+    sont absentes (la page les demande toujours à /origins)."""
+    urls = list(dict.fromkeys(_collect_bedetheque_urls(payload, [])))
+    if not urls or not database:
+        return {}
+    try:
+        origins, _pending = resolve_origins(database, urls, fetch_page=None, fetch_limit=0)
+        metas = series_meta(database, list(origins))
+    except Exception:
+        return {}
+    answered = {}
+    for url in urls:
+        canonical = normalize_series_url(url)
+        if canonical in origins:
+            answered[url] = {'origin': origins[canonical], 'kind': origin_kind(origins[canonical]),
+                             'meta': metas.get(canonical)}
+    return answered
