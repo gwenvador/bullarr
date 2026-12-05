@@ -222,6 +222,31 @@ class RssFreshnessTests(unittest.TestCase):
         self.assertNotIn('series_id', result['entries'][0])
         self.assertEqual(result['entries'][1]['series_id'], 7)
 
+    def test_refresh_annotates_new_releases_in_the_response(self):
+        # « Actualiser » : la release qui vient d'arriver revient déjà rattachée (série, fiche
+        # Bédéthèque) ; seules les annotations périmées partent en arrière-plan.
+        old = {'title': 'Old', 'link': 'https://example.test/old', 'date': '2026-09-28'}
+        stale_old = {**old, 'series_id': 7,
+                     '_rss_annotation_version': routes.RSS_ANNOTATION_VERSION,
+                     '_library_fingerprint': 'older'}
+        new = {'title': 'New', 'link': 'https://example.test/new', 'date': '2026-09-29'}
+        snapshot = {'entries': [new, old], 'annotated_entries': [stale_old], 'fetched_at': 1}
+        background = []
+
+        def annotate(entries):
+            return [{**e, 'series_id': 9, 'bedetheque_url': 'https://www.bedetheque.com/serie-1-BD-New.html',
+                     '_rss_annotation_version': routes.RSS_ANNOTATION_VERSION,
+                     '_library_fingerprint': 'fp'} for e in entries]
+
+        with patch.object(routes, '_reannotate_rss_in_background', side_effect=lambda *a: background.append(a)):
+            result = self.call_latest([(self.feed, snapshot, None)], annotate, 'limit=2&refresh=1')
+        by_title = {e['title']: e for e in result['entries']}
+        self.assertEqual(by_title['New']['series_id'], 9)
+        self.assertNotIn('annotation_pending', by_title['New'])
+        self.assertTrue(by_title['New']['bedetheque_url'])
+        self.assertEqual(by_title['Old']['series_id'], 7)
+        self.assertEqual([[e['title'] for e in call[-1]] for call in background], [['Old']])
+
     def test_outdated_annotations_are_served_at_once_and_recomputed_in_background(self):
         # La bibliothèque a changé depuis l'annotation: la page affiche l'ancienne tout de suite,
         # le recalcul se fait en arrière-plan (pas d'attente, pas de nouveau calcul à chaque visite).

@@ -1521,6 +1521,12 @@ def _reannotate_rss_in_background(app, cache_path, key, name, fetched_at, entrie
     threading.Thread(target=run, daemon=True).start()
 
 
+# « Actualiser » : les releases qui viennent d'arriver (jamais calculées) sont rattachées à leur
+# série et à leur fiche Bédéthèque dans la réponse même (~0,1 s chacune), au lieu d'apparaître
+# sans série en attendant le calcul en arrière-plan. Au-delà, le reste suit en arrière-plan.
+RSS_SYNC_ANNOTATE_MAX = 30
+
+
 @ebdz_bp.route('/rss/latest', methods=['GET'])
 def rss_latest():
     from blueprints.library.routes import load_library_import_config
@@ -1567,6 +1573,19 @@ def rss_latest():
         to_annotate = [entry for entry in requested_entries
                        if _rss_entry_key(entry) not in annotated_by_key
                        or annotated_by_key[_rss_entry_key(entry)].get('_library_fingerprint') != fingerprint]
+        never = [entry for entry in to_annotate if _rss_entry_key(entry) not in annotated_by_key]
+        if force_refresh and never:
+            try:
+                done = _annotate_rss_entries([{**entry, 'type': 'rss', 'feed_name': name}
+                                              for entry in never[:RSS_SYNC_ANNOTATE_MAX]])
+                _save_rss_annotations(cache_path, key, cached.get('fetched_at'), done)
+                done_keys = set()
+                for item in done:
+                    annotated_by_key[_rss_entry_key(item)] = item
+                    done_keys.add(_rss_entry_key(item))
+                to_annotate = [entry for entry in to_annotate if _rss_entry_key(entry) not in done_keys]
+            except Exception as exc:
+                logging.getLogger(__name__).warning('RSS %s : annotation immédiate impossible : %s', name, exc)
         if to_annotate:
             _reannotate_rss_in_background(app, cache_path, key, name, cached.get('fetched_at'), to_annotate)
         events.extend(
