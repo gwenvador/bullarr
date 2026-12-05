@@ -193,6 +193,16 @@ class NouveautesMatcher:
             return self._detailed(thread_title, exact_only=True)
         name = _field(item, 'title') or filename
         series_id, how = self._detailed(name)
+        if series_id is None:
+            # Aucun titre de la bibliothèque ne correspond (« Adoption.Une.Histoire.D.Adoption.T03 »
+            # pour « L'adoption / Une histoire d'adoption ») : la fiche Bédéthèque trouvée pour ce
+            # nom désigne peut-être une série possédée. Rattachement « catalog », à valider
+            # (pas dans SURE_MATCHES) : la surveillance ne télécharge pas seule sur cette base.
+            url, _words = self._bedetheque_url(name)
+            linked = self.bedetheque_series.get(url) if url else None
+            if linked:
+                return linked[0], ('catalog' if len(linked) == 1 else 'approx')
+            return None, None
         if how != 'approx':
             return series_id, how
         # Repli approximatif (« Japon.1.An.Apres… » pris pour « Japon ») : tranché par la fiche

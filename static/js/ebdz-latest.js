@@ -1953,8 +1953,10 @@ function _groupNouveautesSeriesRows(body) {
 
             const header = document.createElement('tr');
             // « pourquoi couleur différente » : l'en-tête garde le repère « nouveau » de ses albums.
+            const ownedCount = members.filter(r => r.classList.contains('volume-table-row-owned')).length;
             header.className = 'nouveautes-series-group-row'
-                + (members.some(r => r.classList.contains('nouveautes-row-new')) ? ' nouveautes-row-new' : '');
+                + (members.some(r => r.classList.contains('nouveautes-row-new')) ? ' nouveautes-row-new' : '')
+                + (ownedCount === members.length ? ' nouveautes-group-owned' : '');
             [0, 1, 2].forEach(c => { if (first.cells[c]) header.appendChild(first.cells[c].cloneNode(true)); });
             const details = document.createElement('td');
             details.className = 'nouveautes-details-cell';
@@ -2010,6 +2012,13 @@ function _groupNouveautesSeriesRows(body) {
             const monitored = members.some(r => r.querySelector('.badge-monitored'));
             members.forEach(r => r.querySelectorAll('.badge-monitored').forEach(el => el.remove()));
             nameRow.append(name, pencil, btn);
+            // Albums déjà possédés du groupe : « ✓ Possédés » (tous) ou « ✓ 4/6 possédés ».
+            if (ownedCount) {
+                const ownedChip = document.createElement('span');
+                ownedChip.className = 'nouveautes-owned-chip';
+                ownedChip.textContent = ownedCount === members.length ? '✓ Possédés' : `✓ ${ownedCount}/${members.length} possédés`;
+                nameRow.append(ownedChip);
+            }
             if (groupTags) nameRow.append(groupTags);
             details.append(nameRow);
             header.appendChild(details);

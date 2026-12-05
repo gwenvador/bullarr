@@ -5297,6 +5297,17 @@ a.client-source-origin .icon { width: 13px; height: 13px; }
 /* Survol : une seule couleur neutre, la même sur toutes les cellules (Actions comprise,
    qui héritait sinon du gris de la ligne possédée par-dessus le sien), possédée ou non. */
 #nouveautes-events-body tr.nouveautes-event-row.volume-table-row-owned:hover { background: transparent; }
+/* Albums et séries déjà possédés : atténués pour que les nouveautés à prendre ressortent ;
+   pleine opacité au survol. */
+#nouveautes-events-body tr.nouveautes-event-row.volume-table-row-owned > td,
+#nouveautes-events-body tr.nouveautes-group-owned > td { opacity: .45; transition: opacity .12s; }
+#nouveautes-events-body tr.nouveautes-event-row.volume-table-row-owned:hover > td,
+#nouveautes-events-body tr.nouveautes-group-owned:hover > td { opacity: 1; }
+.nouveautes-owned-chip {
+    display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px;
+    font-size: .78em; font-weight: 600; white-space: nowrap;
+    color: var(--color-success, #2e7d32); background: color-mix(in srgb, var(--color-success, #2e7d32) 12%, transparent);
+}
 #nouveautes-events-body tr.nouveautes-event-row:not(.nouveautes-row-new):hover > td {
     background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface));
 }

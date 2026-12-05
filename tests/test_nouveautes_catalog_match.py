@@ -13,6 +13,7 @@ CATALOG = [
     {'title': 'Undertaker (en portugais)', 'url': 'https://www.bedetheque.com/serie-73176-BD-Undertaker-en-portugais.html'},
     {'title': 'Natacha', 'url': 'https://www.bedetheque.com/serie-204-BD-Natacha.html'},
     {'title': 'Natacha (Intégrale)', 'url': 'https://www.bedetheque.com/serie-1-BD-Natacha-Integrale.html'},
+    {'title': "Adoption (L') / Une histoire d'adoption", 'url': 'https://www.bedetheque.com/serie-51752-BD-Adoption-Une-histoire-d-adoption.html'},
 ]
 
 
@@ -31,6 +32,7 @@ class CatalogArbitrationTest(unittest.TestCase):
             (2, 'Undertaker', CATALOG[2]['url']),
             (3, 'Natacha', CATALOG[4]['url']),
             (4, 'Natacha (Intégrale)', CATALOG[5]['url']),
+            (5, "L'adoption / Une histoire d'adoption", CATALOG[6]['url']),
         ])
         self.app = Flask(__name__)
         self.ctx = self.app.app_context()
@@ -53,6 +55,11 @@ class CatalogArbitrationTest(unittest.TestCase):
 
     def test_more_precise_fiche_in_library(self):
         self.assertEqual(self.match('Natacha.Walthery.Integrale.T06.2020.FR.[CBZ]-PRiNTER'), (4, 'exact'))
+
+    def test_no_title_match_but_fiche_of_an_owned_series(self):
+        # Titre de la bibliothèque introuvable dans le nom, mais la fiche Bédéthèque est la sienne.
+        self.assertEqual(self.match('Adoption.Une.Histoire.D.Adoption.T03.Wajdi.Zidrou.Monin.2021.FR.[CBZ]'),
+                         (5, 'catalog'))
 
     def test_without_local_index_the_title_match_stays(self):
         series_id, how = self.match('Japon.1.An.Apres.8.Regards.Sur.Le.Drame.Collectif.2012.FR.[CBZ]-NOTAG',
