@@ -416,6 +416,34 @@ function wrapSidebarNavLinks() {
     sidebar.appendChild(scroll);
 }
 
+// Affiche le logo Bullarr compact en haut de la sidebar dès que le header (qui porte
+// le grand logo en haut de page) sort de l'écran au défilement.
+function initSidebarScrollBrand() {
+    const sidebar = document.querySelector('.sidebar-nav');
+    const header = document.querySelector('header');
+    if (!sidebar) return;
+
+    const brand = sidebar.querySelector('.sidebar-brand');
+    if (brand && !brand.dataset.homeClickBound) {
+        brand.dataset.homeClickBound = '1';
+        brand.addEventListener('click', () => { window.location.href = '/'; });
+    }
+
+    if (!header) return;
+    const setScrolled = (scrolled) => sidebar.classList.toggle('sidebar-scrolled', scrolled);
+    if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+            (entries) => setScrolled(!entries[0].isIntersecting),
+            { threshold: 0 }
+        );
+        observer.observe(header);
+    } else {
+        const onScroll = () => setScrolled(window.scrollY > header.offsetHeight);
+        window.addEventListener('scroll', onScroll, { passive: true });
+        onScroll();
+    }
+}
+
 // Regroupe une liste de liens de premier niveau (présents sur les 14 templates) sous un
 // nouveau parent avec sous-menu repliable - même pattern que Configuration/
 // #settings-nav-subgroup (voir initConfigSubgroupToggle), mais construit dynamiquement ici
@@ -1022,6 +1050,7 @@ document.addEventListener('DOMContentLoaded', function() {
         document.querySelectorAll('.sidebar-nav > a.nav-link[href="/demandes"]').forEach(link => link.remove());
     }
     wrapSidebarNavLinks();
+    initSidebarScrollBrand();
     _resolveActiveNavGroupStorage();
     initActivityGroup();
     initActionsGroup();

@@ -206,7 +206,7 @@
 
 html, body {
     max-width: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
 }
@@ -237,7 +237,7 @@ img, table, pre {
     background: var(--color-surface);
     border-radius: 16px;
     box-shadow: 0 1px 3px var(--pal-a80-55-10-10, rgba(80,55,10,0.1)), 0 8px 24px var(--pal-a80-55-10-8, rgba(80,55,10,0.08));
-    overflow: hidden;
+    overflow: clip;
     display: flex;
     flex-direction: row;
     position: relative;
@@ -298,8 +298,8 @@ img, table, pre {
     gap: 0;
     padding: 15px 0;
     position: sticky;
-    top: 120px;
-    max-height: calc(100vh - 120px);
+    top: 0;
+    max-height: 100vh;
     overflow-y: auto;
     /* Menu déplié plus haut que la fenêtre (Configuration ouvert ~900 px) : il défile à la
        molette ou au doigt, mais sans barre visible, et jamais en horizontal (la barre
@@ -323,22 +323,36 @@ img, table, pre {
    affichée en mobile (media query plus bas) où c'est au contraire la seule marque
    visible, une fois le tiroir ouvert. */
 .sidebar-brand {
-    display: none;
+    display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 15px 15px;
-    margin-bottom: 5px;
-    border-bottom: 1px solid var(--color-border);
+    gap: 10px;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    padding: 0 15px;
+    margin-bottom: 0;
+    border-bottom: 1px solid transparent;
+    pointer-events: none;
+    transition: max-height 0.2s ease, opacity 0.2s ease, padding 0.2s ease, margin-bottom 0.2s ease, border-color 0.2s ease;
+}
+.sidebar-nav.sidebar-scrolled .sidebar-brand {
+    max-height: 72px;
+    opacity: 1;
+    padding: 4px 15px 14px;
+    margin-bottom: 6px;
+    border-bottom-color: var(--color-border);
+    pointer-events: auto;
+    cursor: pointer;
 }
 .sidebar-brand-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
     object-fit: cover;
     flex-shrink: 0;
 }
 .sidebar-brand-name {
-    font-size: 1.2em;
+    font-size: 1.3em;
     font-weight: 800;
     letter-spacing: -0.02em;
     color: var(--color-text);
@@ -349,8 +363,8 @@ img, table, pre {
 .sidebar-nav.collapsed .sidebar-brand-name {
     display: none;
 }
-.sidebar-nav.collapsed .sidebar-brand {
-    padding: 0 0 15px;
+.sidebar-nav.collapsed.sidebar-scrolled .sidebar-brand {
+    padding: 4px 0 14px;
     justify-content: center;
 }
 
@@ -2220,6 +2234,13 @@ h2 {
     }
     .sidebar-brand {
         display: flex;
+        max-height: none;
+        opacity: 1;
+        overflow: visible;
+        padding: 0 15px 15px;
+        margin-bottom: 5px;
+        border-bottom-color: var(--color-border);
+        pointer-events: auto;
     }
     /* "agrandit le logo et bullarr en mobile pour que ce soit plus grand dans la
        sidebar" - même tendance que l'agrandissement desktop (.header-brand-icon 96px/
