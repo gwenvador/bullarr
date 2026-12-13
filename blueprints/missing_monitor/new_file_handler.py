@@ -2,6 +2,98 @@
 from flask import current_app
 from urllib.parse import parse_qs, unquote, urlparse
 import html as html_module
+import threading
+import time
+
+BEDETHEQUE_RELOAD_COOLDOWN_SECONDS = 3600
+_RECENT_BEDETHEQUE_RELOADS = {}
+_RECENT_BEDETHEQUE_RELOADS_LOCK = threading.Lock()
+
+
+def _claim_bedetheque_reload_slot(series_id, now=None):
+    """Évite de relire la fiche Bédéthèque d'une même série en boucle (fenêtre 1 h)."""
+    now = time.monotonic() if now is None else now
+    with _RECENT_BEDETHEQUE_RELOADS_LOCK:
+        last = _RECENT_BEDETHEQUE_RELOADS.get(series_id)
+        if last is not None and (now - last) < BEDETHEQUE_RELOAD_COOLDOWN_SECONDS:
+            return False
+        _RECENT_BEDETHEQUE_RELOADS[series_id] = now
+        return True
+
+
+def _is_album_known_in_db(cursor, series_id, volume_number, typed):
+    """Vrai si cet album (tome classique ou hors-série/intégrale/épisode) existe déjà
+    en base pour la série (possédé, placeholder manquant ou contenu dans un autre tome)."""
+    if typed is not None:
+        flag, column, number, _label = typed
+        if number is None:
+            row = cursor.execute(
+                f'SELECT 1 FROM volumes WHERE series_id = ? AND {flag} = 1 AND {column} IS NULL LIMIT 1',
+                (series_id,),
+            ).fetchone()
+        else:
+            row = cursor.execute(
+                f'SELECT 1 FROM volumes WHERE series_id = ? AND {flag} = 1 AND {column} = ? LIMIT 1',
+                (series_id, number),
+            ).fetchone()
+        return row is not None
+    if volume_number is None:
+        return True
+    row = cursor.execute(
+        'SELECT 1 FROM volumes WHERE series_id = ? AND volume_number = ? '
+        'AND COALESCE(is_integral, 0) = 0 AND COALESCE(is_hs, 0) = 0 '
+        'AND COALESCE(is_episode, 0) = 0 AND COALESCE(is_bis, 0) = 0 LIMIT 1',
+        (series_id, volume_number),
+    ).fetchone()
+    if row is not None:
+        return True
+    from volume_coverage import contained_volume_numbers
+    return volume_number in contained_volume_numbers(cursor, [series_id]).get(series_id, set())
+
+
+def _rescan_series_bedetheque_if_unknown(series_id, series_title, volume_number, typed, filename, stats, log_action):
+    """Relit la fiche Bédéthèque de la série lorsqu'une nouveauté porte un album encore
+    inconnu en base (fiche pas à jour). Retourne True si de nouveaux albums ont été ajoutés."""
+    import sqlite3
+    from blueprints.library.routes import get_db_connection
+
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        try:
+            row = cursor.execute('SELECT bedetheque_url FROM series WHERE id = ?', (series_id,)).fetchone()
+        except sqlite3.Error:
+            return False
+        if not row or not row[0]:
+            return False
+        if _is_album_known_in_db(cursor, series_id, volume_number, typed):
+            return False
+    finally:
+        conn.close()
+
+    if not _claim_bedetheque_reload_slot(series_id):
+        return False
+
+    try:
+        from blueprints.bedetheque.routes import reload_series_albums
+        payload, status = reload_series_albums(series_id)
+    except Exception as exc:
+        print(f'  ⚠️ Relecture Bédéthèque impossible pour {series_title} (#{series_id}): {exc}')
+        return False
+
+    new_albums = payload.get('new_albums') if isinstance(payload, dict) else None
+    if status < 400 and new_albums:
+        stats['metadata_refreshed'] = stats.get('metadata_refreshed', 0) + 1
+        new_list = ', '.join(new_albums)
+        log_action(
+            'metadata', series_id, series_title,
+            f'Nouveauté « {filename} » non connue en base : fiche Bédéthèque relue, '
+            f'nouveaux albums ajoutés ({new_list}).',
+            success=True,
+        )
+        print(f'  ↻ Bédéthèque relue pour {series_title} (#{series_id}) : nouveaux albums {new_list}')
+        return True
+    return False
 
 
 def _item_size_bytes(source, item):
@@ -237,7 +329,25 @@ def _process_typed_monitor_file(source, item, filename, parsed, typed, match, se
         stats['queued_for_review'] += 1
         return
     if volume_id is None:
-        return
+        normalized_parsed_title = _normalize_title_for_match(parsed.get('title', ''))
+        is_exact_title_match = _normalize_title_for_match(match[3]) == normalized_parsed_title
+        is_hint_confirmed = bool(hint) and (bedetheque_url_by_series.get(series_id) or '').strip().rstrip('/') == hint
+        is_thread_confirmed = bool(thread_match) and thread_match[0] == series_id
+        if (is_exact_title_match or is_hint_confirmed or is_thread_confirmed) and _rescan_series_bedetheque_if_unknown(
+                series_id, match[3], None, typed, filename, stats, log_action):
+            conn = get_db_connection()
+            try:
+                volume_id, ambiguous = _missing_typed_volume(conn.cursor(), series_id, typed, filename)
+            finally:
+                conn.close()
+            if ambiguous:
+                queue_manual_review(series_id, match[3], None, label, [candidate],
+                                    f"Plusieurs albums manquants portent le numéro « {label} » - le titre du fichier "
+                                    f"ne permet pas de choisir lequel, à valider.", force_candidates=True)
+                stats['queued_for_review'] += 1
+                return
+        if volume_id is None:
+            return
     if pending:
         stats['skipped_pending'] += 1
         return
@@ -340,6 +450,25 @@ def _drop_volumes_covered_by_completion(cursor, series_ids, missing_by_series):
             missing.difference_update({n for n in missing if n <= total})
 
 
+def _load_missing_for_series(cursor, series_ids):
+    """{série: numéros des tomes manquants} en combinant missing_volumes, placeholders et complétude."""
+    if not series_ids:
+        return {}
+    import json
+    placeholders = ','.join('?' for _ in series_ids)
+    cursor.execute(f'SELECT id, missing_volumes FROM series WHERE id IN ({placeholders})', list(series_ids))
+    missing_by_series = {row[0]: set(json.loads(row[1] or '[]')) for row in cursor.fetchall()}
+    # La colonne missing_volumes n'est recalculée qu'au rafraîchissement des statistiques de
+    # la série: un tome ajouté depuis (nouvel album Bédéthèque) n'y figurait pas, et sa
+    # sortie n'était jamais téléchargée (« Chroniques Diplomatiques » T03). Les fiches sans
+    # fichier comptent donc aussi comme tomes manquants.
+    for missing_series_id, numbers in _placeholder_missing_volumes(cursor, series_ids).items():
+        missing_by_series.setdefault(missing_series_id, set()).update(numbers)
+    _drop_contained_volumes(cursor, series_ids, missing_by_series)
+    _drop_volumes_covered_by_completion(cursor, series_ids, missing_by_series)
+    return missing_by_series
+
+
 def process_new_monitor_files(source, items):
     """Télécharge les nouveaux fichiers qui correspondent à un tome manquant surveillé -
     ou, si l'option "upgrade qualité" est activée, à un tome DÉJÀ possédé d'une série
@@ -368,7 +497,7 @@ def process_new_monitor_files(source, items):
 
     stats = {'new_files': len(items), 'matched_missing': 0, 'matched_quality_upgrade': 0,
              'downloads_sent': 0, 'quality_upgrades_sent': 0, 'notifications_sent': 0,
-             'skipped_pending': 0, 'queued_for_review': 0, 'errors': []}
+             'skipped_pending': 0, 'queued_for_review': 0, 'metadata_refreshed': 0, 'errors': []}
     monitor_config_data = load_monitor_config()
     missing_config = monitor_config_data.get('monitor_missing_volumes', {})
     missing_enabled = missing_config.get('enabled', True)
@@ -400,18 +529,8 @@ def process_new_monitor_files(source, items):
     monitored_series = cursor.fetchall()
     series_ids = [row[0] for row in monitored_series]
     placeholders = ','.join('?' for _ in series_ids)
-    import json
     if series_ids:
-        cursor.execute(f'SELECT id, missing_volumes FROM series WHERE id IN ({placeholders})', series_ids)
-        missing_by_series = {row[0]: set(json.loads(row[1] or '[]')) for row in cursor.fetchall()}
-        # La colonne missing_volumes n'est recalculée qu'au rafraîchissement des statistiques de
-        # la série: un tome ajouté depuis (nouvel album Bédéthèque) n'y figurait pas, et sa
-        # sortie n'était jamais téléchargée (« Chroniques Diplomatiques » T03). Les fiches sans
-        # fichier comptent donc aussi comme tomes manquants.
-        for missing_series_id, numbers in _placeholder_missing_volumes(cursor, series_ids).items():
-            missing_by_series.setdefault(missing_series_id, set()).update(numbers)
-        _drop_contained_volumes(cursor, series_ids, missing_by_series)
-        _drop_volumes_covered_by_completion(cursor, series_ids, missing_by_series)
+        missing_by_series = _load_missing_for_series(cursor, series_ids)
         # Uniquement nécessaire pour l'upgrade qualité - tomes déjà possédés (tome
         # "plain", même périmètre que le matching manquant ci-dessous qui ne gère lui
         # aussi que volume_number, pas intégrale/HS/épisode).
@@ -431,7 +550,7 @@ def process_new_monitor_files(source, items):
         owned_volume_by_series_number = {}
     conn.close()
     monitored_by_id = {row[0]: row for row in monitored_series}
-    if monitored_series:
+    if items:
         from series_identity import match_new_items
         match_new_items(source, items)  # sans effet si la source l'a déjà fait
 
@@ -451,14 +570,29 @@ def process_new_monitor_files(source, items):
                 continue
 
             normalized_parsed_title = _normalize_title_for_match(parsed.get('title', ''))
-            # Série trouvée par Nouveautés ; la surveillance ne s'occupe que des séries surveillées.
-            match = monitored_by_id.get(item.get('nouveautes_series_id'))
-            if not match:
+            series_id = item.get('nouveautes_series_id')
+            if not series_id:
                 continue
             from series_identity import SURE_MATCHES
             is_sure = item.get('nouveautes_match') in SURE_MATCHES
 
-            series_id = match[0]
+            # Série trouvée par Nouveautés ; si elle n'est pas surveillée, on relit quand même
+            # sa fiche Bédéthèque lorsque l'album est encore inconnu en base, sans télécharger.
+            match = monitored_by_id.get(series_id)
+            if not match:
+                conn = get_db_connection()
+                try:
+                    row = conn.execute('SELECT title, bedetheque_url FROM series WHERE id = ?', (series_id,)).fetchone()
+                finally:
+                    conn.close()
+                if row and row[1]:
+                    series_title = row[0] or ''
+                    if is_sure or _normalize_title_for_match(series_title) == normalized_parsed_title:
+                        _rescan_series_bedetheque_if_unknown(
+                            series_id, series_title, volume_number, typed, filename, stats, log_action
+                        )
+                continue
+
             if typed is not None:
                 handled_key = (series_id, typed[0], typed[2], filename)
                 if handled_key in handled:
@@ -469,6 +603,18 @@ def process_new_monitor_files(source, items):
                                             downloader, stats, log_action)
                 continue
             is_missing = volume_number in missing_by_series.get(series_id, set())
+            if not is_missing:
+                is_exact_title_match = _normalize_title_for_match(match[3]) == normalized_parsed_title
+                if (is_exact_title_match or is_sure) and _rescan_series_bedetheque_if_unknown(
+                        series_id, match[3], volume_number, None, filename, stats, log_action):
+                    conn = get_db_connection()
+                    try:
+                        missing_by_series[series_id] = _load_missing_for_series(
+                            conn.cursor(), [series_id]
+                        ).get(series_id, set())
+                    finally:
+                        conn.close()
+                    is_missing = volume_number in missing_by_series.get(series_id, set())
             quality_increase_percent = None
             if not is_missing:
                 if not quality_enabled:
