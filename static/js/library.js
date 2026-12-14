@@ -674,33 +674,71 @@ function buildPosterReadingHtml(s) {
     return `<div class="poster-read-progress" title="Lecture (Komga) : ${escapeHtml(komgaReadingLabel(info))}"><span style="width:${info.percent}%"></span></div>`;
 }
 
-// Pastille en bas à droite de l'affiche : nombre d'albums possédés, ou « Lu » quand
-// Komga dit que tout est lu. Le détail (tomes, intégrales…) est dans l'infobulle.
-function buildPosterBadgeHtml(s) {
-    const info = komgaReadingInfo(s);
-    if (info && info.read >= info.total) {
-        return `<span class="poster-badge poster-badge-read" title="Tout est lu (Komga)">✓ Lu</span>`;
+// Pastille en haut à gauche de l'affiche : statut de publication (En cours / Finie / One-shot).
+function buildPosterStatusBadgeHtml(s) {
+    const raw = (s.bedetheque_status || '').toLowerCase();
+    if (raw.includes('en cours')) {
+        return `<span class="poster-status-badge poster-status-ongoing" title="${escapeHtml(s.bedetheque_status)}"><span class="poster-status-dot"></span>En cours</span>`;
     }
-    const tomes = Number(s.owned_tomes) || 0;
-    const total = tomes + ['owned_integrals', 'owned_hs', 'owned_episodes', 'owned_specials']
-        .reduce((sum, key) => sum + (Number(s[key]) || 0), 0);
-    if (!total) return `<span class="poster-badge poster-badge-empty" title="Aucun album possédé">0</span>`;
-    const label = s.is_oneshot && total === 1 ? 'One-shot'
-        : `${total} ${pluralize(total, total === tomes ? 'tome' : 'album')}`;
-    return `<span class="poster-badge" title="${escapeHtml(buildVolumeCountLabel(s))}">${label}</span>`;
+    if (raw.includes('pause')) {
+        return `<span class="poster-status-badge poster-status-hiatus" title="${escapeHtml(s.bedetheque_status)}"><span class="poster-status-dot"></span>En pause</span>`;
+    }
+    if (raw.includes('abandon')) {
+        return `<span class="poster-status-badge poster-status-dropped" title="${escapeHtml(s.bedetheque_status)}"><span class="poster-status-dot"></span>Abandonnée</span>`;
+    }
+    if (raw.includes('fini') || raw.includes('termin') || s.manual_complete_override) {
+        return `<span class="poster-status-badge poster-status-finished" title="${escapeHtml(s.bedetheque_status || 'Série finie')}"><span class="poster-status-dot"></span>Finie</span>`;
+    }
+    if (s.is_oneshot) {
+        return `<span class="poster-status-badge poster-status-finished" title="One-shot"><span class="poster-status-dot"></span>One-shot</span>`;
+    }
+    return '';
 }
 
-// Construit l'affiche (poster) d'une série : couverture nette, pastille du nombre
-// d'albums, titre et actions au survol, case à cocher en mode sélection.
+// Pastille en bas à droite de l'affiche : ratio possédés / parus (ex. 4 / 8).
+function buildPosterBadgeHtml(s) {
+    const info = komgaReadingInfo(s);
+    const allRead = !!(info && info.read >= info.total);
+    const tomes = Number(s.owned_tomes) || 0;
+    const ownedTotal = tomes + ['owned_integrals', 'owned_hs', 'owned_episodes', 'owned_specials']
+        .reduce((sum, key) => sum + (Number(s[key]) || 0), 0);
+    const published = Number(s.bedetheque_total_volumes) || 0;
+    const ownedForRatio = tomes > 0 ? tomes : ownedTotal;
+
+    let label;
+    if (published > 0) {
+        label = `${ownedForRatio} / ${published}`;
+    } else if (s.is_oneshot) {
+        label = `${ownedTotal > 0 ? 1 : 0} / 1`;
+    } else {
+        label = `${ownedTotal}`;
+    }
+
+    const cls = allRead ? 'poster-badge poster-badge-read'
+        : (!ownedTotal ? 'poster-badge poster-badge-empty' : 'poster-badge');
+    const title = allRead
+        ? `Tout est lu (Komga) · ${buildVolumeCountLabel(s)}`
+        : buildVolumeCountLabel(s);
+    return `<span class="${cls}" title="${escapeHtml(title)}">${allRead ? '✓ ' : ''}${label}</span>`;
+}
+
+// Construit l'affiche (poster) d'une série : pastille En cours/Finie en haut à gauche,
+// ratio possédés/parus en bas à droite, titre et nombre de volumes sous la couverture.
 function buildPosterCardHtml(s) {
     const imageHtml = buildCoverHtml(s, 'poster-image', 'poster-placeholder');
-    const volumeLabel = buildVolumeCountLabel(s);
     const selected = selectedSeriesIds.has(s.id);
+    const tomes = Number(s.owned_tomes) || 0;
+    const ownedTotal = tomes + ['owned_integrals', 'owned_hs', 'owned_episodes', 'owned_specials']
+        .reduce((sum, key) => sum + (Number(s[key]) || 0), 0);
+    const komga = komgaReadingInfo(s);
+    const metaParts = [`${ownedTotal} ${pluralize(ownedTotal, 'volume')}`];
+    if (komga?.started) metaParts.push(komgaReadingLabel(komga));
 
     return `
     <div class="poster-card${selected ? ' is-selected' : ''}" data-series-id="${s.id}" onclick="onPosterCardClick(event, ${s.id})">
         <div class="poster-image-wrapper">
             ${imageHtml}
+            ${buildPosterStatusBadgeHtml(s)}
             <a class="poster-link" href="/series/${s.id}" aria-label="Ouvrir ${escapeHtml(s.title)}" onclick="event.stopPropagation()"></a>
             <label class="poster-select" onclick="event.stopPropagation()" title="Sélectionner">
                 <input type="checkbox" class="series-select-checkbox" data-series-id="${s.id}" ${selected ? 'checked' : ''} onchange="toggleSeriesSelection(${s.id}, this.checked)" aria-label="Sélectionner ${escapeHtml(s.title)}">
@@ -712,12 +750,12 @@ function buildPosterCardHtml(s) {
                 <button class="poster-action-btn" onclick="event.stopPropagation(); openSeriesEditModal(${s.id})"
                         title="Éditer: renommer, matcher EBDZ, matcher Komga" aria-label="Éditer: renommer, matcher EBDZ, matcher Komga">${svgIcon('settings')}</button>
             </div>
-            <div class="poster-overlay">
-                <div class="poster-title" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</div>
-                <div class="poster-subtitle">${bedethequeOriginHtml(s.bedetheque_origin)} ${volumeLabel}${komgaReadingInfo(s)?.started ? ` · ${escapeHtml(komgaReadingLabel(komgaReadingInfo(s)))}` : ''}</div>
-            </div>
             <div class="poster-corner">${seriesListIconsHtml(s)}${buildPosterBadgeHtml(s)}</div>
             ${buildPosterReadingHtml(s)}
+        </div>
+        <div class="poster-footer">
+            <div class="poster-footer-title" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</div>
+            <div class="poster-footer-meta">${escapeHtml(metaParts.join(' · '))}</div>
         </div>
         ${buildHiddenStatusAnchorsHtml(s)}
     </div>
