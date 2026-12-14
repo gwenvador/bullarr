@@ -697,17 +697,44 @@ def add_torrent():
                 }
 
             except requests.exceptions.Timeout:
+                redacted = re.sub(r'(apikey=)[^&\s\'"]+', r'\1***', str(torrent_url))
+                logging.getLogger(__name__).warning(
+                    'qbittorrent/routes: timeout téléchargement torrent « %s » (%s)', title, redacted
+                )
                 return jsonify({
                     'success': False,
                     'error': 'Timeout lors du téléchargement du torrent'
                 }), 500
-            except requests.exceptions.ConnectionError:
+            except requests.exceptions.ConnectionError as e:
+                redacted = re.sub(r'(apikey=)[^&\s\'"]+', r'\1***', str(e))
+                logging.getLogger(__name__).warning(
+                    'qbittorrent/routes: erreur connexion torrent « %s » : %s', title, redacted
+                )
                 return jsonify({
                     'success': False,
                     'error': 'Impossible de télécharger le torrent depuis Prowlarr/ED2K'
                 }), 500
+            except requests.exceptions.HTTPError as e:
+                resp = e.response
+                status_code = resp.status_code if resp is not None else 500
+                body = (resp.text or '').strip() if resp is not None else ''
+                desc_match = re.search(r'description="([^"]+)"', body)
+                detail = desc_match.group(1) if desc_match else body[:160]
+                redacted = re.sub(r'(apikey=)[^&\s\'"]+', r'\1***', str(e))
+                logging.getLogger(__name__).warning(
+                    'qbittorrent/routes: échec téléchargement torrent « %s » (HTTP %s%s) : %s',
+                    title, status_code, f' - {detail}' if detail else '', redacted,
+                )
+                return jsonify({
+                    'success': False,
+                    'error': f"Téléchargement du torrent refusé par la source (HTTP {status_code}"
+                             + (f" : {detail})" if detail else ")")
+                }), 500
             except Exception as e:
-                logging.getLogger(__name__).warning('qbittorrent/routes: %r', e)
+                redacted = re.sub(r'(apikey=)[^&\s\'"]+', r'\1***', repr(e))
+                logging.getLogger(__name__).warning(
+                    'qbittorrent/routes: erreur téléchargement torrent « %s » : %s', title, redacted
+                )
                 return jsonify({
                     'success': False,
                     'error': "Erreur lors du téléchargement du torrent: Erreur interne"
