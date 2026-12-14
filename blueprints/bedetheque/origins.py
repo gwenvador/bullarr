@@ -430,3 +430,137 @@ def known_origins_for(database, payload):
             answered[url] = {'origin': origins[canonical], 'kind': origin_kind(origins[canonical]),
                              'meta': metas.get(canonical)}
     return answered
+
+
+_prefetch_lock = threading.Lock()
+_prefetch_queue = []
+_prefetch_running = False
+
+
+def urls_for_new_items(database, source, items):
+    """Résout les URLs de fiches série Bédéthèque associées à une liste de nouvelles entrées
+    (EBDZ / Telegram / RSS) afin de pré-analyser leur origine et leurs tags en arrière-plan."""
+    if not database or not items:
+        return []
+    urls = []
+    seen = set()
+
+    def _add(url):
+        canonical = normalize_series_url(url)
+        if canonical and canonical not in seen:
+            seen.add(canonical)
+            urls.append(canonical)
+
+    for item in items:
+        if isinstance(item, dict):
+            _add(item.get('bedetheque_url'))
+            _add(item.get('matched_bedetheque_url'))
+
+    series_ids = sorted({
+        item.get('nouveautes_series_id') for item in items
+        if isinstance(item, dict) and item.get('nouveautes_series_id')
+    })
+    conn = sqlite3.connect(database, timeout=30.0)
+    try:
+        if series_ids:
+            placeholders = ','.join('?' for _ in series_ids)
+            for (url,) in conn.execute(
+                f"SELECT bedetheque_url FROM series WHERE id IN ({placeholders}) "
+                "AND COALESCE(bedetheque_url, '') != ''",
+                series_ids,
+            ):
+                _add(url)
+        unmatched = [
+            item for item in items
+            if isinstance(item, dict) and not item.get('nouveautes_series_id')
+            and not item.get('bedetheque_url') and not item.get('matched_bedetheque_url')
+        ]
+        if unmatched:
+            from series_identity import NouveautesMatcher
+            matcher = NouveautesMatcher(conn.cursor())
+            for item in unmatched:
+                name = item.get('filename') or item.get('title') or ''
+                if not name:
+                    continue
+                url, _words = matcher._bedetheque_url(name)
+                _add(url)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return urls
+
+
+def _drain_prefetch_queue(database, max_per_batch=30):
+    global _prefetch_running
+    try:
+        from .routes import _fetch_bedetheque_page
+        from .scraper import BedethequeScraper
+
+        scraper = BedethequeScraper()
+
+        def fetch_page(url):
+            return _fetch_bedetheque_page(scraper, url).decode('utf-8', errors='replace')
+
+        while True:
+            with _prefetch_lock:
+                if not _prefetch_queue:
+                    _prefetch_running = False
+                    return
+                batch = _prefetch_queue[:max_per_batch]
+                del _prefetch_queue[:max_per_batch]
+            budget = origin_budget_left()
+            if budget <= 0:
+                with _prefetch_lock:
+                    _prefetch_queue.clear()
+                    _prefetch_running = False
+                return
+            try:
+                resolve_origins(database, batch, fetch_page=fetch_page, fetch_limit=min(max_per_batch, budget))
+            except Exception:
+                pass
+    finally:
+        with _prefetch_lock:
+            _prefetch_running = False
+
+
+def prefetch_origins_async(database, payload_or_urls, max_per_batch=30):
+    """Pré-analyse en arrière-plan les fiches Bédéthèque (origine BD/Comics/Manga, genres,
+    années, tomes, couverture) dès la découverte de nouvelles entrées Nouveautés, dans le
+    même budget horaire que POST /api/bedetheque/origins."""
+    global _prefetch_running
+    if not database or not payload_or_urls:
+        return 0
+    if isinstance(payload_or_urls, list) and all(isinstance(u, str) for u in payload_or_urls):
+        raw_urls = payload_or_urls
+    else:
+        raw_urls = _collect_bedetheque_urls(payload_or_urls, [])
+    canonical = []
+    seen = set()
+    for url in raw_urls:
+        norm = normalize_series_url(url)
+        if norm and norm not in seen:
+            seen.add(norm)
+            canonical.append(norm)
+    if not canonical:
+        return 0
+    added = 0
+    start_worker = False
+    with _prefetch_lock:
+        queued = set(_prefetch_queue)
+        for url in canonical:
+            if url not in queued:
+                _prefetch_queue.append(url)
+                queued.add(url)
+                added += 1
+        if added and not _prefetch_running:
+            _prefetch_running = True
+            start_worker = True
+    if start_worker:
+        threading.Thread(
+            target=_drain_prefetch_queue,
+            args=(database, max_per_batch),
+            daemon=True,
+            name='bedetheque-origins-prefetch',
+        ).start()
+    return added

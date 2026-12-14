@@ -1469,6 +1469,11 @@ def _annotate_latest_rss(cache_path, feeds):
         fetched_at = _load_rss_feed_state(cache_path, key).get('fetched_at')
         new_annotations = _annotate_rss_entries([{**entry, 'type': 'rss', 'feed_name': name} for entry in todo])
         _save_rss_annotations(cache_path, key, fetched_at, new_annotations)
+        try:
+            from blueprints.bedetheque.origins import prefetch_origins_async
+            prefetch_origins_async(current_app.config.get('DATABASE'), new_annotations)
+        except Exception:
+            pass
 
 
 _rss_reannotating = set()

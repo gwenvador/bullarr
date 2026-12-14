@@ -92,7 +92,14 @@ class TelegramChannelsScheduler:
                 if new_items:
                     from blueprints.missing_monitor.new_file_handler import process_new_monitor_files
                     from series_identity import match_new_items
-                    stats = process_new_monitor_files('telegram', match_new_items('telegram', new_items))
+                    matched_items = match_new_items('telegram', new_items)
+                    stats = process_new_monitor_files('telegram', matched_items)
+                    try:
+                        from blueprints.bedetheque.origins import prefetch_origins_async, urls_for_new_items
+                        db_path = self.app.config.get('DATABASE')
+                        prefetch_origins_async(db_path, urls_for_new_items(db_path, 'telegram', matched_items))
+                    except Exception:
+                        pass
                     print(f"  ✓ Surveillance directe Telegram: {stats['matched_missing']} correspondant(s), "
                           f"{stats['downloads_sent']} téléchargement(s), {stats['notifications_sent']} notification(s), "
                           f"{stats['queued_for_review']} en validation, "

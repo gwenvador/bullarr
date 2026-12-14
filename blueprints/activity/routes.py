@@ -810,11 +810,31 @@ def remove_pending_download_route():
             if match is None:
                 match = next((i for i in status_items if _filenames_match(i['name'], pending_row['title'])), None)
             if match and match.get('id'):
-                resp = requests.post(_CLIENT_REMOVE_URLS[pending_row['client']], json={'id': match['id']}, timeout=15)
+                resp = requests.post(
+                    _CLIENT_REMOVE_URLS[pending_row['client']],
+                    json={'id': match['id'], 'name': pending_row.get('title') or match.get('name'), 'skip_history': True},
+                    timeout=15,
+                )
                 cancelled_at_client = resp.status_code == 200 and resp.json().get('success', False)
         except Exception as e:
             print(f"Erreur annulation téléchargement client pour ligne en attente #{download_id}: {e}")
 
     if remove_pending_download(download_id):
+        from blueprints.library.action_history import log_action
+        client_labels = {
+            'amule': 'aMule', 'qbittorrent': 'qBittorrent', 'rtorrent': 'rTorrent',
+            'deluge': 'Deluge', 'telegram': 'Telegram', 'vk': 'VK', 'shelfmark': 'Shelfmark',
+        }
+        client_key = (pending_row or {}).get('client') or ''
+        client_label = client_labels.get(client_key, client_key)
+        dl_name = ((pending_row or {}).get('title') or '').strip()
+        prefix = f'Téléchargement retiré ({client_label})' if client_label else 'Téléchargement retiré'
+        detail = f'{prefix} : {dl_name}' if dl_name else prefix
+        log_action(
+            'download_remove',
+            (pending_row or {}).get('series_id'),
+            (pending_row or {}).get('series_title'),
+            detail,
+        )
         return jsonify({'success': True, 'cancelled_at_client': cancelled_at_client})
     return jsonify({'success': False, 'error': 'Suppression impossible'}), 500

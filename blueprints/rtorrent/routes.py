@@ -225,6 +225,8 @@ def remove_torrent():
 
         proxy = _rtorrent_proxy(config)
         proxy.d.erase(torrent_hash)
+        from blueprints.library.action_history import log_download_removed
+        log_download_removed('rTorrent', torrent_hash, name=data.get('name'), skip_history=bool(data.get('skip_history')))
         return jsonify({'success': True})
 
     except RtorrentError as e:

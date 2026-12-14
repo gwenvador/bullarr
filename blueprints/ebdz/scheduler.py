@@ -165,7 +165,14 @@ class EBDZScheduler:
                 if new_items_this_run:
                     from blueprints.missing_monitor.new_file_handler import process_new_monitor_files
                     from series_identity import match_new_items
-                    stats = process_new_monitor_files('ebdz', match_new_items('ebdz', new_items_this_run))
+                    matched_items = match_new_items('ebdz', new_items_this_run)
+                    stats = process_new_monitor_files('ebdz', matched_items)
+                    try:
+                        from blueprints.bedetheque.origins import prefetch_origins_async, urls_for_new_items
+                        db_path = self.app.config.get('DATABASE')
+                        prefetch_origins_async(db_path, urls_for_new_items(db_path, 'ebdz', matched_items))
+                    except Exception:
+                        pass
                     print(f"  ✓ Surveillance directe EBDZ: {stats['matched_missing']} correspondant(s), "
                           f"{stats['downloads_sent']} téléchargement(s), {stats['notifications_sent']} notification(s), "
                           f"{stats['queued_for_review']} en validation, "

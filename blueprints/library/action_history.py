@@ -91,3 +91,33 @@ def get_action_history(limit=100, action_type=None, series_id=None):
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return rows
+
+
+def log_download_removed(client_label, item_id, name=None, skip_history=False):
+    """Journalise le retrait d'un téléchargement chez un client avec son nom (et sa série
+    si rattachée dans active_downloads). skip_history=True évite un doublon quand
+    remove_pending_download_route journalise déjà le retrait complet."""
+    from .history_fallback import mark_logged
+    if skip_history:
+        mark_logged()
+        return
+    series_id = None
+    series_title = None
+    db_title = None
+    if item_id:
+        try:
+            conn = sqlite3.connect(current_app.config['DATABASE'], timeout=30.0)
+            row = conn.execute(
+                'SELECT ad.series_id, s.title, ad.title FROM active_downloads ad '
+                'LEFT JOIN series s ON s.id = ad.series_id '
+                'WHERE LOWER(ad.client_item_id) = LOWER(?) ORDER BY ad.id DESC LIMIT 1',
+                (str(item_id),),
+            ).fetchone()
+            conn.close()
+            if row:
+                series_id, series_title, db_title = row[0], row[1], row[2]
+        except Exception:
+            pass
+    display_name = (str(name).strip() if name else '') or (db_title or '') or (str(item_id) if item_id else '')
+    detail = f'Retiré de {client_label} : {display_name}' if display_name else f'Retiré de {client_label}'
+    log_action('download_remove', series_id, series_title, detail)

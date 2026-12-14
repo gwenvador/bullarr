@@ -581,6 +581,8 @@ def remove_torrent():
         )
         if response.status_code != 200:
             return jsonify({'success': False, 'error': f'HTTP {response.status_code}'}), 500
+        from blueprints.library.action_history import log_download_removed
+        log_download_removed('qBittorrent', torrent_hash, name=data.get('name'), skip_history=bool(data.get('skip_history')))
         return jsonify({'success': True})
     except Exception as e:
         return jsonify({'success': False, 'error': 'Erreur interne'}), 500

@@ -695,7 +695,7 @@ const CLIENT_REMOVE_ENDPOINTS = {
     shelfmark: '/api/shelfmark/remove'
 };
 
-async function deleteActiveDownload(clientKey, id, trackingId, button) {
+async function deleteActiveDownload(clientKey, id, trackingId, button, name = '') {
     const endpoint = CLIENT_REMOVE_ENDPOINTS[clientKey];
     if (!endpoint || !id) return;
     if (!confirm('Supprimer ce téléchargement en cours (et ses données déjà téléchargées) ?')) return;
@@ -705,7 +705,7 @@ async function deleteActiveDownload(clientKey, id, trackingId, button) {
         const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id })
+            body: JSON.stringify({ id, name: name || undefined, skip_history: trackingId != null })
         });
         const data = await readJsonResponse(response);
         if (!data.success) {
@@ -941,7 +941,7 @@ function _activeDownloadKey(clientKey, item) {
 function _activeDownloadRowHtml({ clientKey, item }) {
     const progress = Math.min(100, Math.max(0, item.progress || 0));
     const deleteButtonHtml = item.id
-        ? `<button class="btn-icon-only" onclick="deleteActiveDownload('${escapeForAttribute(clientKey)}', '${escapeForAttribute(String(item.id))}', ${item.tracking_id ?? 'null'}, this)" data-tooltip="Supprimer ce téléchargement">${svgIcon('trash-2')}</button>`
+        ? `<button class="btn-icon-only" onclick="deleteActiveDownload('${escapeForAttribute(clientKey)}', '${escapeForAttribute(String(item.id))}', ${item.tracking_id ?? 'null'}, this, '${escapeForAttribute(item.name || '')}')" data-tooltip="Supprimer ce téléchargement">${svgIcon('trash-2')}</button>`
         : '';
     const editButtonHtml = item.tracking_id != null
         ? `<button class="btn-icon-only" onclick="openTrackingEditModal(${item.tracking_id}, ${item.series_id ?? 'null'}, ${item.volume_number ?? 'null'}, '${escapeForAttribute(item.name)}', {is_integral: ${!!item.is_integral}, integral_number: ${item.integral_number ?? 'null'}, is_hs: ${!!item.is_hs}, hs_number: ${item.hs_number ?? 'null'}, is_episode: ${!!item.is_episode}, episode_number: ${item.episode_number ?? 'null'}, special_volume_id: ${item.is_special ? (item.volume_id ?? 'null') : 'null'}})" data-tooltip="Corriger la série/le tome suivis pour ce téléchargement">${svgIcon('pencil')}</button>`
@@ -1799,7 +1799,7 @@ async function bulkDeleteSelectedImportFiles() {
             const response = await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: item.id })
+                body: JSON.stringify({ id: item.id, name: item.name || undefined })
             });
             const data = await readJsonResponse(response);
             if (!data.success) failureMessages.push(`${item.name}: ${data.error || 'erreur inconnue'}`);

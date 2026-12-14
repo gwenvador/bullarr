@@ -208,6 +208,8 @@ def remove_download():
         result = subprocess.run(cmd, input=f'cancel {file_hash}\n', capture_output=True, text=True, timeout=15)
         if result.returncode != 0:
             return jsonify({'success': False, 'error': (result.stderr or 'Erreur amulecmd')[:200]}), 500
+        from blueprints.library.action_history import log_download_removed
+        log_download_removed('aMule', file_hash, name=data.get('name'), skip_history=bool(data.get('skip_history')))
         return jsonify({'success': True})
     except Exception as e:
         return jsonify({'success': False, 'error': 'Erreur interne aMule'}), 500

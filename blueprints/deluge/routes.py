@@ -238,6 +238,8 @@ def remove_torrent():
 
         session, base_url = _deluge_login(config)
         _deluge_rpc(session, base_url, 'core.remove_torrent', [torrent_id, True])
+        from blueprints.library.action_history import log_download_removed
+        log_download_removed('Deluge', torrent_id, name=data.get('name'), skip_history=bool(data.get('skip_history')))
         return jsonify({'success': True})
 
     except DelugeError as e:

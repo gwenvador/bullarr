@@ -191,15 +191,19 @@ async function _resolveRssTorrentUrl(event) {
     });
     let torrentUrl = direct?.url;
     if (!torrentUrl && event.prowlarr_indexer_id) {
-        const query = event.series_title || event.title;
+        const query = event.series_title || event.bedetheque_title || event.parsed_title || event.title;
         const response = await fetch('/api/search/prowlarr?q=' + encodeURIComponent(query));
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error('Recherche Prowlarr indisponible');
-        const exact = (data.results || []).filter(result =>
-            String(result.title || '').toLowerCase() === String(event.title || '').toLowerCase());
-        const release = event.link
-            ? exact.find(result => result.info_url === event.link)
-            : exact.length === 1 ? exact[0] : null;
+        const results = data.results || [];
+        let release = event.link ? results.find(result => result.info_url === event.link) : null;
+        if (!release) {
+            const exact = results.filter(result =>
+                String(result.title || '').toLowerCase() === String(event.title || '').toLowerCase());
+            release = event.link
+                ? exact.find(result => result.info_url === event.link)
+                : exact.length === 1 ? exact[0] : null;
+        }
         torrentUrl = release?.download_url;
     }
     if (!torrentUrl) throw new Error('Lien de téléchargement introuvable pour cette release');
