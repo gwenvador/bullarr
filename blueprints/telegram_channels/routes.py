@@ -609,14 +609,20 @@ def _annotate_already_in_library(files):
         # Le lien de la légende prime sur celui de la série matchée (identique en
         # pratique quand la série a été trouvée via ce lien) et reste disponible même
         # sans série connue en bibliothèque (voir _nouveautesMatchedHtml, ebdz-latest.js).
-        f['bedetheque_url'] = f.get('bedetheque_url_hint') or (match[5] if match else None)
-        if not match and not f['bedetheque_url']:
-            # Même repli que les lignes RSS: fiche du catalogue Bédéthèque pour Détails.
-            from blueprints.ebdz.routes import bedetheque_catalog_match
-            catalog = bedetheque_catalog_match(f.get('filename'))
-            if catalog:
-                f['bedetheque_title'] = catalog.get('title')
-                f['bedetheque_url'] = catalog.get('url')
+        from series_identity import get_nouveautes_name_override
+        name_ov = None if match else get_nouveautes_name_override('telegram', f)
+        if name_ov:
+            f['bedetheque_title'] = name_ov.get('title')
+            f['bedetheque_url'] = name_ov.get('bedetheque_url') or f.get('bedetheque_url_hint') or None
+        else:
+            f['bedetheque_url'] = f.get('bedetheque_url_hint') or (match[5] if match else None)
+            if not match and not f['bedetheque_url']:
+                # Même repli que les lignes RSS: fiche du catalogue Bédéthèque pour Détails.
+                from blueprints.ebdz.routes import bedetheque_catalog_match
+                catalog = bedetheque_catalog_match(f.get('filename'))
+                if catalog:
+                    f['bedetheque_title'] = catalog.get('title')
+                    f['bedetheque_url'] = catalog.get('url')
         f['already_monitored'] = bool(match and match[0] in monitored_series_ids)
         f['already_owned'] = (
             volume_possession_status(
@@ -656,6 +662,9 @@ def set_match_override():
             series_row = cursor.fetchone()
             if not series_row:
                 return jsonify({'success': False, 'error': 'Série introuvable'}), 404
+            from series_identity import clear_nouveautes_name_override
+            clear_nouveautes_name_override(f'telegram:{normalized}')
+            clear_nouveautes_name_override(f'telegram_file:{filename}')
             cursor.execute('''
                 INSERT INTO telegram_title_overrides (normalized_title, series_id)
                 VALUES (?, ?)

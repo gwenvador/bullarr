@@ -1069,7 +1069,7 @@ function pickNouveautesBedethequeMatch(url, title) {
 // page Import (import.js): champ « Série » avec recherche et liste déroulante dont la première entrée est
 // « ➕ Créer une nouvelle série »; cette entrée fait apparaître « Nom de la nouvelle série » avec le bouton
 // Bédéthèque; Annuler / Valider en bas. La série n'est créée qu'à la validation.
-function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeriesId, defaultNewName, onChosen, onCancel }) {
+function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeriesId, defaultNewName, onChosen, onNameOnly, onCancel }) {
     delete _nouveautesNewSeriesPicks[prefix];
     container.innerHTML = `
         <div class="destination-selector">
@@ -1099,8 +1099,11 @@ function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeries
     const list = document.getElementById(`${prefix}-series-list`);
     const newGroup = document.getElementById(`${prefix}-new-series-group`);
     const nameInput = document.getElementById(`${prefix}-new-series-name`);
+    const NAME_ONLY_VALUE = '__name_only__';
+    const NAME_ONLY_LABEL = '🏷️ Associer un nom / Bédéthèque (sans créer la série)';
     const NEW_VALUE = '__new__';
     const NEW_LABEL = '➕ Créer une nouvelle série';
+    const nameLabelEl = newGroup.querySelector('label');
     let selected = null;
 
     const placeList = () => {
@@ -1112,6 +1115,7 @@ function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeries
     const renderList = query => {
         const needle = navNormalizeSearch((query || '').trim());
         const items = [];
+        if (onNameOnly && (!needle || navNormalizeSearch(NAME_ONLY_LABEL).includes(needle))) items.push({ value: NAME_ONLY_VALUE, label: NAME_ONLY_LABEL });
         if (!needle || navNormalizeSearch(NEW_LABEL).includes(needle)) items.push({ value: NEW_VALUE, label: NEW_LABEL });
         candidates
             .filter(candidate => navNormalizeSearch(candidate.title).includes(needle))
@@ -1130,10 +1134,16 @@ function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeries
     };
     const choose = item => {
         selected = item;
-        input.value = item.value === NEW_VALUE ? NEW_LABEL : item.title;
+        const isCustom = item.value === NEW_VALUE || item.value === NAME_ONLY_VALUE;
+        input.value = item.value === NAME_ONLY_VALUE ? NAME_ONLY_LABEL : (item.value === NEW_VALUE ? NEW_LABEL : item.title);
         list.style.display = 'none';
-        newGroup.style.display = item.value === NEW_VALUE ? 'block' : 'none';
-        if (item.value === NEW_VALUE) nameInput.focus();
+        newGroup.style.display = isCustom ? 'block' : 'none';
+        if (nameLabelEl) {
+            nameLabelEl.textContent = item.value === NAME_ONLY_VALUE
+                ? 'Nom de la série (sans créer sur le serveur)'
+                : 'Nom de la nouvelle série';
+        }
+        if (isCustom) nameInput.focus();
     };
 
     input.addEventListener('focus', () => renderList(''));
@@ -1160,6 +1170,22 @@ function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeries
     const validateButton = document.getElementById(`${prefix}-validate`);
     validateButton.addEventListener('click', async () => {
         if (!selected) { alert('Veuillez sélectionner une série'); return; }
+        if (selected.value === NAME_ONLY_VALUE && onNameOnly) {
+            const name = nameInput.value.trim();
+            if (!name) { alert('Veuillez entrer un nom de série'); return; }
+            const pick = _nouveautesNewSeriesPicks[prefix];
+            const label = validateButton.textContent;
+            validateButton.disabled = true;
+            validateButton.textContent = 'Association…';
+            try {
+                await onNameOnly(name, pick ? pick.url : '');
+            } catch (error) {
+                validateButton.disabled = false;
+                validateButton.textContent = label;
+                alert('❌ ' + error.message);
+            }
+            return;
+        }
         if (selected.value !== NEW_VALUE) { await onChosen(Number(selected.value), selected.title); return; }
         const name = nameInput.value.trim();
         if (!name) { alert('Veuillez entrer un nom pour la nouvelle série'); return; }
@@ -1187,6 +1213,19 @@ function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeries
 // series-detail.html pour le choix équivalent côté EBDZ) mais listant TOUTES les
 // bibliothèques (pas une seule): Nouveautés n'a pas de "série source" dont on connaîtrait
 // déjà la bibliothèque, contrairement à une fusion lancée depuis une fiche série précise.
+async function confirmNouveautesNameOverride(items, title, bedethequeUrl = '') {
+    const response = await fetch('/api/ebdz/nouveautes/name-override', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items, title, bedetheque_url: bedethequeUrl || '' }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) throw new Error(data.error || 'Association impossible');
+    closeTelegramMatchOverrideModal();
+    closeEbdzThreadMatchModal();
+    loadNouveautesEvents(false, false);
+}
+
 async function openTelegramMatchOverrideModal(filename, currentSeriesId, source = 'telegram', sourceIdentity = null) {
     let modal = document.getElementById('telegram-match-override-modal');
     if (!modal) {
@@ -1219,6 +1258,11 @@ async function openTelegramMatchOverrideModal(filename, currentSeriesId, source 
             candidates, currentSeriesId,
             defaultNewName: String(filename || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ').trim(),
             onChosen: (seriesId, title) => confirmTelegramMatchOverride(filename, seriesId, title, source, sourceIdentity || ''),
+            onNameOnly: (title, url) => confirmNouveautesNameOverride([
+                source === 'rss'
+                    ? { source: 'rss', link: sourceIdentity || '', item_title: filename }
+                    : { source: 'telegram', filename }
+            ], title, url),
             onCancel: closeTelegramMatchOverrideModal,
         });
     } catch (error) {
@@ -1296,6 +1340,11 @@ async function openNouveautesGroupMatchModal(indices, groupName) {
             candidates, currentSeriesId,
             defaultNewName: _nouveautesTitleToSeriesName(groupName),
             onChosen: seriesId => confirmNouveautesGroupMatch(events, seriesId),
+            onNameOnly: (title, url) => confirmNouveautesNameOverride(events.map(ev => (
+                ev.type === 'ebdz' ? { source: 'ebdz', thread_id: ev.thread_id, thread_url: ev.url || '' }
+                : ev.type === 'rss' ? { source: 'rss', link: ev.link || '', item_title: ev.title || '' }
+                : { source: 'telegram', filename: ev.filename || '' }
+            )), title, url),
             onCancel: closeTelegramMatchOverrideModal,
         });
     } catch (error) {
@@ -1363,6 +1412,7 @@ async function openEbdzThreadMatchModal(threadId, threadTitle, currentSeriesId) 
             candidates, currentSeriesId,
             defaultNewName: String(threadTitle || '').replace(/\s*[\[(].*$/, '').trim(),
             onChosen: seriesId => confirmEbdzThreadMatch(threadId, seriesId),
+            onNameOnly: (title, url) => confirmNouveautesNameOverride([{ source: 'ebdz', thread_id: threadId }], title, url),
             onCancel: closeEbdzThreadMatchModal,
         });
     } catch (error) {

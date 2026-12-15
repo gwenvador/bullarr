@@ -580,9 +580,19 @@ def latest_scrape():
 
         # Sujet non rattaché à une série locale: fiche Bédéthèque du catalogue pour
         # Détails, comme une ligne RSS.
+        from series_identity import load_nouveautes_name_overrides, get_nouveautes_name_override
+        name_overrides = load_nouveautes_name_overrides()
         for session in sessions:
             for thread in session['results']:
-                if thread.get('matched_series_id') or thread.get('matched_bedetheque_url'):
+                if thread.get('matched_series_id'):
+                    continue
+                name_ov = get_nouveautes_name_override('ebdz', thread, name_overrides)
+                if name_ov:
+                    thread['bedetheque_title'] = name_ov.get('title')
+                    if name_ov.get('bedetheque_url'):
+                        thread['bedetheque_url'] = name_ov.get('bedetheque_url')
+                    continue
+                if thread.get('matched_bedetheque_url'):
                     continue
                 catalog = bedetheque_catalog_match(thread.get('title'))
                 if catalog:
@@ -974,15 +984,17 @@ def _annotate_rss_entries(events):
                 for row, row_keys in zip(active_records, active_exact_keys)
             )
         )
+        from series_identity import get_nouveautes_name_override
+        name_ov = None if match else get_nouveautes_name_override('rss', event)
         annotated.append({
             **event,
             'already_in_library': match is not None,
             'already_owned': already_owned,
             'already_monitored': bool(match and match[0] in monitored),
             'series_id': match[0] if match else None,
-            'series_title': match[1] if match else (catalog.get('title') if catalog else None),
-            'bedetheque_title': catalog.get('title') if catalog else (match[1] if match else None),
-            'bedetheque_url': match[2] if match else (catalog.get('url') if catalog else None),
+            'series_title': match[1] if match else (name_ov.get('title') if name_ov else (catalog.get('title') if catalog else None)),
+            'bedetheque_title': (name_ov.get('title') if name_ov else (catalog.get('title') if catalog else (match[1] if match else None))),
+            'bedetheque_url': match[2] if match else ((name_ov.get('bedetheque_url') or None) if name_ov else (catalog.get('url') if catalog else None)),
             'downloaded': downloaded,
             '_rss_annotation_version': RSS_ANNOTATION_VERSION,
             '_library_fingerprint': fingerprint,
@@ -1319,6 +1331,101 @@ def _visible_rss_entries(entries, blocked_extensions):
     )]
 
 
+@ebdz_bp.route('/nouveautes/name-override', methods=['POST'])
+def nouveautes_name_override():
+    """Associe une ou plusieurs entrées Nouveautés (quelle que soit la source : EBDZ, RSS/VK
+    ou Telegram) à un nom de série et/ou une fiche Bédéthèque SANS créer la série en base."""
+    from series_identity import save_nouveautes_name_override
+    from blueprints.missing_monitor.new_file_handler import _canonical_ebdz_thread_id
+    from blueprints.library.routes import get_db_connection, _normalize_title_for_match
+    from blueprints.library.scanner import LibraryScanner
+
+    data = request.get_json(silent=True) or {}
+    title = str(data.get('title') or '').strip()
+    bedetheque_url = str(data.get('bedetheque_url') or '').strip().rstrip('/')
+    if not title:
+        return jsonify({'success': False, 'error': 'Nom de série requis'}), 400
+
+    raw_items = data.get('items') if isinstance(data.get('items'), list) else [data]
+    rss_changed = False
+    rss_overrides = None
+    updated = 0
+
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            continue
+        source = str(entry.get('source') or entry.get('type') or '').strip().lower()
+        key = None
+        if source == 'rss':
+            identity = str(entry.get('link') or entry.get('item_title') or '').strip()
+            if not identity:
+                continue
+            key = f'rss:{identity}'
+            if rss_overrides is None:
+                rss_overrides = _load_rss_match_overrides()
+            for k in (str(entry.get('link') or '').strip(), str(entry.get('item_title') or '').strip()):
+                if k and k in rss_overrides:
+                    del rss_overrides[k]
+                    rss_changed = True
+        elif source == 'telegram':
+            filename = str(entry.get('filename') or '').strip()
+            if not filename:
+                continue
+            parsed = LibraryScanner.parse_filename(filename).get('title', '')
+            norm = _normalize_title_for_match(parsed)
+            key = f'telegram:{norm}' if norm else f'telegram_file:{filename}'
+            if norm:
+                conn = get_db_connection()
+                try:
+                    conn.execute('DELETE FROM telegram_title_overrides WHERE normalized_title = ?', (norm,))
+                    conn.commit()
+                finally:
+                    conn.close()
+        elif source == 'ebdz':
+            thread = _canonical_ebdz_thread_id(entry.get('thread_id'), entry.get('thread_url'))
+            if not thread:
+                continue
+            key = f'ebdz:{thread}'
+            conn = get_db_connection()
+            try:
+                conn.execute('UPDATE series SET ebdz_thread_id = NULL, ebdz_thread_url = NULL WHERE ebdz_thread_id = ?', (thread,))
+                conn.commit()
+            finally:
+                conn.close()
+        else:
+            continue
+
+        save_nouveautes_name_override(key, title, bedetheque_url)
+        updated += 1
+
+    if not updated:
+        return jsonify({'success': False, 'error': 'Aucune entrée valide à associer'}), 400
+
+    if rss_changed and rss_overrides is not None:
+        path = _rss_match_overrides_path()
+        temp = path + '.tmp'
+        with open(temp, 'w', encoding='utf-8') as handle:
+            json.dump(rss_overrides, handle, ensure_ascii=False)
+        os.replace(temp, path)
+
+    if any(str((e or {}).get('source') or (e or {}).get('type') or '').lower() == 'rss' for e in raw_items if isinstance(e, dict)):
+        cache_path = _rss_persistent_cache_path()
+        def invalidate(cache):
+            for cached in cache.values():
+                if isinstance(cached, dict):
+                    cached.pop('annotated_entries', None)
+        _update_rss_cache(cache_path, invalidate)
+
+    if bedetheque_url:
+        try:
+            from blueprints.bedetheque.origins import prefetch_origins_async
+            prefetch_origins_async(current_app.config.get('DATABASE'), [bedetheque_url])
+        except Exception:
+            pass
+
+    return jsonify({'success': True, 'updated': updated, 'title': title, 'bedetheque_url': bedetheque_url})
+
+
 @ebdz_bp.route('/rss/match-override', methods=['POST'])
 def rss_match_override():
     data = request.get_json(silent=True) or {}
@@ -1329,6 +1436,8 @@ def rss_match_override():
         series_id = None
     if not identity or series_id is None:
         return jsonify({'success': False, 'error': 'Lien/titre et série requis'}), 400
+    from series_identity import clear_nouveautes_name_override
+    clear_nouveautes_name_override(f'rss:{identity}')
     overrides = _load_rss_match_overrides()
     overrides[identity] = series_id
     path = _rss_match_overrides_path()

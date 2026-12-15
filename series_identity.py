@@ -97,6 +97,94 @@ def _title_words(title):
     text = unicodedata.normalize('NFKD', str(title or '')).encode('ascii', 'ignore').decode().lower()
     return [word for word in re.split(r'[^a-z0-9]+', text) if word and word not in _STOP_WORDS]
 
+
+
+def _nouveautes_name_overrides_path():
+    import os
+    from flask import current_app, has_app_context
+    db_path = current_app.config.get('DATABASE') if has_app_context() else None
+    base_dir = os.path.dirname(db_path) if db_path else './data'
+    return os.path.join(base_dir, 'nouveautes_name_overrides.json')
+
+
+def load_nouveautes_name_overrides():
+    """Charge les associations manuelles de nom/fiche Bédéthèque (sans création de série)."""
+    import json
+    try:
+        with open(_nouveautes_name_overrides_path(), encoding='utf-8') as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, OSError, ValueError, TypeError):
+        return {}
+
+
+def _write_nouveautes_name_overrides(overrides):
+    import json
+    import os
+    path = _nouveautes_name_overrides_path()
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    temp = path + '.tmp'
+    with open(temp, 'w', encoding='utf-8') as handle:
+        json.dump(overrides, handle, ensure_ascii=False)
+    os.replace(temp, path)
+
+
+def nouveautes_name_override_keys(source, item):
+    """Clés candidates pour retrouver un override nom-seul d'une entrée Nouveautés."""
+    from blueprints.library.routes import _normalize_title_for_match
+    from blueprints.library.scanner import LibraryScanner
+    from blueprints.missing_monitor.new_file_handler import _canonical_ebdz_thread_id
+
+    keys = []
+    thread = _canonical_ebdz_thread_id(_field(item, 'thread_id'), _field(item, 'thread_url'))
+    if source == 'ebdz' or thread:
+        if thread:
+            keys.append(f'ebdz:{thread}')
+    link = str(_field(item, 'link') or '').strip()
+    title = str(_field(item, 'title') or '').strip()
+    if source == 'rss' or (link and not thread):
+        if link:
+            keys.append(f'rss:{link}')
+        if title:
+            keys.append(f'rss:{title}')
+    filename = str(_field(item, 'filename') or '').strip()
+    if source == 'telegram' or (filename and not thread and not link):
+        if filename:
+            parsed = LibraryScanner.parse_filename(filename).get('title', '')
+            norm = _normalize_title_for_match(parsed)
+            if norm:
+                keys.append(f'telegram:{norm}')
+            keys.append(f'telegram_file:{filename}')
+    return keys
+
+
+def save_nouveautes_name_override(key, title, bedetheque_url=''):
+    overrides = load_nouveautes_name_overrides()
+    overrides[key] = {
+        'title': str(title or '').strip(),
+        'bedetheque_url': str(bedetheque_url or '').strip().rstrip('/'),
+    }
+    _write_nouveautes_name_overrides(overrides)
+
+
+def clear_nouveautes_name_override(key):
+    overrides = load_nouveautes_name_overrides()
+    if key in overrides:
+        del overrides[key]
+        _write_nouveautes_name_overrides(overrides)
+
+
+def get_nouveautes_name_override(source, item, overrides=None):
+    data = load_nouveautes_name_overrides() if overrides is None else overrides
+    if not data:
+        return None
+    for key in nouveautes_name_override_keys(source, item):
+        val = data.get(key)
+        if isinstance(val, dict) and val.get('title'):
+            return val
+    return None
+
+
 class NouveautesMatcher:
     """LA série d'une nouveauté, telle que la page Nouveautés l'affiche. C'est Nouveautés qui
     fait le matching ; la surveillance, appelée quand un nouveau fichier est découvert, reprend
@@ -145,6 +233,7 @@ class NouveautesMatcher:
             overrides = []
         self.telegram_overrides = {row[0]: row[1] for row in overrides if row[1] in self.series_ids}
         self._rss_overrides = None
+        self._name_overrides = None
 
     def _rss_override(self, item):
         if self._rss_overrides is None:
@@ -163,10 +252,23 @@ class NouveautesMatcher:
             return None, None
         return series_id, ('exact' if exact else 'approx')
 
+    def _name_override(self, source, item):
+        if self._name_overrides is None:
+            self._name_overrides = load_nouveautes_name_overrides()
+        return get_nouveautes_name_override(source, item, self._name_overrides)
+
     def series_for(self, source, item):
         """``source`` est ignoré : la règle ne dépend que de ce que porte le fichier."""
         from blueprints.library.routes import _normalize_title_for_match
         from blueprints.library.scanner import LibraryScanner
+        # 0. Nom / fiche Bédéthèque choisi à la main dans Nouveautés sans créer la série.
+        name_ov = self._name_override(source, item)
+        if name_ov:
+            ov_url = (name_ov.get('bedetheque_url') or '').strip().rstrip('/')
+            linked_ov = self.bedetheque_series.get(ov_url) if ov_url else None
+            if linked_ov:
+                return linked_ov[0], 'override'
+            return None, None
         # 1. Sujet EBDZ lié à une série.
         thread = self._canonical_thread(_field(item, 'thread_id'), _field(item, 'thread_url'))
         linked = self.thread_series.get(thread) if thread else None
