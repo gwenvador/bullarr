@@ -1223,7 +1223,7 @@ async function submitNouveautesMatch(events, { seriesId = null, title = '', bede
     const container = document.getElementById('nouveautes-match-candidates');
     if (container) container.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
     const items = (events || []).filter(Boolean).map(_nouveautesEventItemPayload);
-    const response = await fetch('/api/ebdz/nouveautes/match', {
+    const response = await fetch('/api/nouveautes/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

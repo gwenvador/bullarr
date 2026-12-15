@@ -32,6 +32,7 @@ ACTIONS = {
     'activity.update_tracking_route': ('download_control', 'Suivi de téléchargement modifié'),
     'missing_monitor.trigger_download': ('download', 'Téléchargement lancé'),
     'missing_monitor.attach_pending_series': ('match', 'Téléchargement rattaché à une série'),
+    'search.nouveautes_match_api': ('match', 'Série associée dans Nouveautés'),
     'fourtoutici.download_fourtoutici_file': ('download', 'Téléchargement fourtoutici'),
     'vk.download_vk_file': ('download', 'Téléchargement VK'),
     'telegram_channels.download_telegram_file': ('download', 'Téléchargement Telegram'),

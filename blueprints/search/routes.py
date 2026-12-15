@@ -285,6 +285,13 @@ def discover_page():
     return render_template('discover.html')
 
 
+@search_bp.route('/api/nouveautes/match', methods=['POST'])
+def nouveautes_match_api():
+    """Endpoint générique de rattachement d'une ou plusieurs entrées Nouveautés."""
+    from blueprints.ebdz.routes import nouveautes_match
+    return nouveautes_match()
+
+
 @search_bp.route('/nouveautes')
 def ebdz_latest_page():
     """Page Nouveautés (EBDZ, Telegram, RSS/VK)."""
