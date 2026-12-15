@@ -1239,8 +1239,49 @@ async function submitNouveautesMatch(events, { seriesId = null, title = '', bede
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success) throw new Error(data.error || 'Association impossible');
+    const updatedSeriesId = data.series_id ?? null;
+    const updatedTitle = data.title || title || '';
+    const updatedUrl = data.bedetheque_url || bedethequeUrl || null;
+    (events || []).filter(Boolean).forEach(ev => {
+        if (updatedSeriesId != null) {
+            ev.already_in_library = true;
+            if (ev.type === 'ebdz') {
+                ev.matched_series_id = updatedSeriesId;
+                ev.matched_series_title = updatedTitle;
+                ev.matched_bedetheque_url = updatedUrl;
+                ev.bedetheque_title = updatedTitle;
+                ev.bedetheque_url = updatedUrl;
+            } else {
+                ev.series_id = updatedSeriesId;
+                ev.series_title = updatedTitle;
+                ev.bedetheque_title = updatedTitle;
+                ev.bedetheque_url = updatedUrl;
+            }
+        } else {
+            ev.already_in_library = false;
+            ev.already_owned = false;
+            ev.already_monitored = false;
+            if (ev.type === 'ebdz') {
+                ev.matched_series_id = null;
+                ev.matched_series_title = null;
+                ev.matched_bedetheque_url = null;
+                ev.bedetheque_title = updatedTitle;
+                ev.bedetheque_url = updatedUrl;
+            } else {
+                ev.series_id = null;
+                ev.series_title = updatedTitle;
+                ev.bedetheque_title = updatedTitle;
+                ev.bedetheque_url = updatedUrl;
+            }
+        }
+    });
     closeNouveautesMatchModal();
-    loadNouveautesEvents(false, false);
+    const keepY = window.scrollY;
+    renderNouveautesEvents(false);
+    window.scrollTo({ top: keepY, behavior: 'instant' });
+    if (updatedUrl && typeof loadNouveautesOrigins === 'function') {
+        loadNouveautesOrigins([updatedUrl]);
+    }
 }
 
 // Modale unique de rattachement dans Nouveautés : identique pour EBDZ, RSS/VK, Telegram et groupes.

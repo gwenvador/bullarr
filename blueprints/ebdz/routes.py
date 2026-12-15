@@ -1360,12 +1360,13 @@ def nouveautes_match():
     if series_id is not None:
         conn = get_db_connection()
         try:
-            row = conn.execute('SELECT id, title FROM series WHERE id = ?', (series_id,)).fetchone()
+            row = conn.execute('SELECT id, title, bedetheque_url FROM series WHERE id = ?', (series_id,)).fetchone()
         finally:
             conn.close()
         if not row:
             return jsonify({'success': False, 'error': 'Série introuvable'}), 404
         title = row[1] or title
+        bedetheque_url = (row[2] or '').strip().rstrip('/') or bedetheque_url
 
     raw_items = data.get('items') if isinstance(data.get('items'), list) else [data]
     rss_overrides = None
