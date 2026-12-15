@@ -675,19 +675,21 @@ function _nouveautesImportStatus(event) {
 
 // Crayon « choisir ou changer le match » à côté du nom de la série (colonne Détails),
 // matchée ou non - plus dans la colonne de la coche.
+function _nouveautesEventItemPayload(event) {
+    return {
+        source: event.type,
+        thread_id: event.thread_id || '',
+        thread_url: event.url || '',
+        link: event.link || '',
+        item_title: event.title || '',
+        filename: event.filename || '',
+    };
+}
+
 function _nouveautesMatchPencilHtml(event) {
-    const seriesId = event.type === 'ebdz' ? event.matched_series_id : event.series_id;
-    const idArg = seriesId == null ? 'null' : seriesId;
-    if (event.type === 'ebdz') {
-        return `<a href="#" class="icon-owned" data-tooltip="Choisir ou changer le match EBDZ" onclick="event.stopPropagation(); event.preventDefault(); openEbdzThreadMatchModal('${escapeForAttribute(event.thread_id)}', '${escapeForAttribute(event.title || '')}', ${idArg})">${svgIcon('pencil')}</a>`;
-    }
-    if (event.type === 'rss') {
-        return `<a href="#" class="icon-owned" data-tooltip="Choisir ou changer le match RSS" onclick="event.stopPropagation(); event.preventDefault(); openTelegramMatchOverrideModal('${escapeForAttribute(event.title || '')}', ${idArg}, 'rss', '${escapeForAttribute(event.link || '')}')">${svgIcon('pencil')}</a>`;
-    }
-    if (event.type === 'telegram') {
-        return `<a href="#" class="icon-owned" data-tooltip="Choisir ou changer le match Telegram" onclick="event.stopPropagation(); event.preventDefault(); openTelegramMatchOverrideModal('${escapeForAttribute(event.filename || '')}', ${idArg})">${svgIcon('pencil')}</a>`;
-    }
-    return '';
+    const idx = allNouveautesEvents.indexOf(event);
+    if (idx < 0) return '';
+    return `<a href="#" class="icon-owned" data-tooltip="Choisir ou changer la série" onclick="event.stopPropagation(); event.preventDefault(); openNouveautesMatchModal([allNouveautesEvents[${idx}]])">${svgIcon('pencil')}</a>`;
 }
 
 function _nouveautesSeriesHtml(event) {
@@ -1213,109 +1215,38 @@ function _renderMatchSeriesPicker(prefix, { container, candidates, currentSeries
 // series-detail.html pour le choix équivalent côté EBDZ) mais listant TOUTES les
 // bibliothèques (pas une seule): Nouveautés n'a pas de "série source" dont on connaîtrait
 // déjà la bibliothèque, contrairement à une fusion lancée depuis une fiche série précise.
-async function confirmNouveautesNameOverride(items, title, bedethequeUrl = '') {
-    const response = await fetch('/api/ebdz/nouveautes/name-override', {
+function closeNouveautesMatchModal() {
+    document.getElementById('nouveautes-match-modal')?.classList.remove('active');
+}
+
+async function submitNouveautesMatch(events, { seriesId = null, title = '', bedethequeUrl = '' }) {
+    const container = document.getElementById('nouveautes-match-candidates');
+    if (container) container.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+    const items = (events || []).filter(Boolean).map(_nouveautesEventItemPayload);
+    const response = await fetch('/api/ebdz/nouveautes/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items, title, bedetheque_url: bedethequeUrl || '' }),
+        body: JSON.stringify({
+            items,
+            series_id: seriesId,
+            title: title || '',
+            bedetheque_url: bedethequeUrl || '',
+        }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success) throw new Error(data.error || 'Association impossible');
-    closeTelegramMatchOverrideModal();
-    closeEbdzThreadMatchModal();
+    closeNouveautesMatchModal();
     loadNouveautesEvents(false, false);
 }
 
-async function openTelegramMatchOverrideModal(filename, currentSeriesId, source = 'telegram', sourceIdentity = null) {
-    let modal = document.getElementById('telegram-match-override-modal');
+// Modale unique de rattachement dans Nouveautés : identique pour EBDZ, RSS/VK, Telegram et groupes.
+async function openNouveautesMatchModal(events, displayLabel = null) {
+    const list = (events || []).filter(Boolean);
+    if (!list.length) return;
+    let modal = document.getElementById('nouveautes-match-modal');
     if (!modal) {
         modal = document.createElement('div');
-        modal.id = 'telegram-match-override-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    modal.innerHTML = '<div class="modal-content"><div class="loading"><div class="spinner"></div></div></div>';
-    modal.classList.add('active');
-
-    try {
-        const libs = await (await fetch('/api/libraries')).json();
-        const perLibrary = await Promise.all(
-            (Array.isArray(libs) ? libs : []).map(lib => fetch(`/api/library/${lib.id}/series`).then(r => r.json()).catch(() => []))
-        );
-        const candidates = perLibrary.flat();
-
-        modal.innerHTML = `
-            <div class="modal-content match-series-modal">
-                <span class="close-modal" onclick="closeTelegramMatchOverrideModal()" aria-label="Fermer">×</span>
-                <h2 class="modal-title">${svgIcon('link')} Matcher la série</h2>
-                <p class="modal-subtitle">Choisissez la série de ce fichier :</p>
-                <div class="match-series-file">${escapeHtml(filename)}</div>
-                <div id="telegram-match-override-candidates"></div>
-            </div>
-        `;
-        _renderMatchSeriesPicker('telegram-match', {
-            container: document.getElementById('telegram-match-override-candidates'),
-            candidates, currentSeriesId,
-            defaultNewName: String(filename || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ').trim(),
-            onChosen: (seriesId, title) => confirmTelegramMatchOverride(filename, seriesId, title, source, sourceIdentity || ''),
-            onNameOnly: (title, url) => confirmNouveautesNameOverride([
-                source === 'rss'
-                    ? { source: 'rss', link: sourceIdentity || '', item_title: filename }
-                    : { source: 'telegram', filename }
-            ], title, url),
-            onCancel: closeTelegramMatchOverrideModal,
-        });
-    } catch (error) {
-        modal.innerHTML = `
-            <div class="modal-content">
-                <span class="close-modal" onclick="closeTelegramMatchOverrideModal()">×</span>
-                <div class="no-data"><p>❌ ${escapeHtml(error.message)}</p></div>
-            </div>
-        `;
-    }
-}
-
-function closeTelegramMatchOverrideModal() {
-    const modal = document.getElementById('telegram-match-override-modal');
-    if (modal) modal.classList.remove('active');
-}
-
-async function confirmTelegramMatchOverride(filename, seriesId, seriesTitle, source = 'telegram', sourceIdentity = '') {
-    const candidatesEl = document.getElementById('telegram-match-override-candidates');
-    candidatesEl.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-    try {
-        const isRss = source === 'rss';
-        const response = await fetch(isRss ? '/api/ebdz/rss/match-override' : '/api/telegram-channels/match-override', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(isRss ? { link: sourceIdentity, title: filename, series_id: seriesId } : { filename, series_id: seriesId })
-        });
-        const data = await response.json();
-        if (!data.success) {
-            alert('❌ ' + (data.error || 'Erreur inconnue'));
-            closeTelegramMatchOverrideModal();
-            return;
-        }
-        closeTelegramMatchOverrideModal();
-        // Recharge les données (pas de rescrape, pas de reset de page/filtres) pour que
-        // _annotate_already_in_library reprenne la correction tout juste enregistrée.
-        loadNouveautesEvents(false, false);
-    } catch (error) {
-        alert('❌ Erreur de connexion: ' + error.message);
-        closeTelegramMatchOverrideModal();
-    }
-}
-
-// Rattachement d'un groupe entier (en-tête de série) : la série choisie est appliquée à
-// chaque album du groupe avec le même appel que son crayon individuel (sujet EBDZ,
-// correction RSS ou Telegram), puis la page est rechargée une seule fois.
-async function openNouveautesGroupMatchModal(indices, groupName) {
-    const events = indices.map(i => allNouveautesEvents[i]).filter(Boolean);
-    if (!events.length) return;
-    let modal = document.getElementById('telegram-match-override-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'telegram-match-override-modal';
+        modal.id = 'nouveautes-match-modal';
         modal.className = 'modal';
         document.body.appendChild(modal);
     }
@@ -1325,117 +1256,32 @@ async function openNouveautesGroupMatchModal(indices, groupName) {
         const libs = await (await fetch('/api/libraries')).json();
         const perLibrary = await Promise.all((Array.isArray(libs) ? libs : []).map(lib => fetch(`/api/library/${lib.id}/series`).then(r => r.json()).catch(() => [])));
         const candidates = perLibrary.flat();
-        const first = events[0];
+        const first = list[0];
         const currentSeriesId = (first.type === 'ebdz' ? first.matched_series_id : first.series_id) ?? null;
+        const rawLabel = displayLabel || first.filename || first.title || '';
+        const defaultNewName = _nouveautesTitleToSeriesName(
+            String(rawLabel).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ').replace(/\s*[\[(].*$/, '').trim()
+        );
+        const subtitle = list.length > 1
+            ? `Choisissez la série des <strong>${list.length} albums</strong> de ce groupe :`
+            : 'Choisissez la série de cette nouveauté :';
         modal.innerHTML = `
             <div class="modal-content match-series-modal">
-                <span class="close-modal" onclick="closeTelegramMatchOverrideModal()" aria-label="Fermer">×</span>
+                <span class="close-modal" onclick="closeNouveautesMatchModal()" aria-label="Fermer">×</span>
                 <h2 class="modal-title">${svgIcon('link')} Matcher la série</h2>
-                <p class="modal-subtitle">Choisissez la série des <strong>${events.length} albums</strong> de ce groupe :</p>
-                <div class="match-series-file">${escapeHtml(groupName)}</div>
-                <div id="telegram-match-override-candidates"></div>
+                <p class="modal-subtitle">${subtitle}</p>
+                <div class="match-series-file">${escapeHtml(rawLabel)}</div>
+                <div id="nouveautes-match-candidates"></div>
             </div>`;
-        _renderMatchSeriesPicker('group-match', {
-            container: document.getElementById('telegram-match-override-candidates'),
-            candidates, currentSeriesId,
-            defaultNewName: _nouveautesTitleToSeriesName(groupName),
-            onChosen: seriesId => confirmNouveautesGroupMatch(events, seriesId),
-            onNameOnly: (title, url) => confirmNouveautesNameOverride(events.map(ev => (
-                ev.type === 'ebdz' ? { source: 'ebdz', thread_id: ev.thread_id, thread_url: ev.url || '' }
-                : ev.type === 'rss' ? { source: 'rss', link: ev.link || '', item_title: ev.title || '' }
-                : { source: 'telegram', filename: ev.filename || '' }
-            )), title, url),
-            onCancel: closeTelegramMatchOverrideModal,
+        _renderMatchSeriesPicker('nouveautes-match', {
+            container: document.getElementById('nouveautes-match-candidates'),
+            candidates, currentSeriesId, defaultNewName,
+            onChosen: seriesId => submitNouveautesMatch(list, { seriesId }),
+            onNameOnly: (title, bedethequeUrl) => submitNouveautesMatch(list, { title, bedethequeUrl }),
+            onCancel: closeNouveautesMatchModal,
         });
     } catch (error) {
-        modal.innerHTML = `<div class="modal-content"><span class="close-modal" onclick="closeTelegramMatchOverrideModal()">×</span><div class="no-data"><p>❌ ${escapeHtml(error.message)}</p></div></div>`;
-    }
-}
-
-async function confirmNouveautesGroupMatch(events, seriesId) {
-    const container = document.getElementById('telegram-match-override-candidates');
-    if (container) container.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-    const post = async (url, body) => {
-        const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || !data.success) throw new Error(data.error || 'Match impossible');
-    };
-    const errors = [];
-    const ebdzThreads = new Set();
-    for (const event of events) {
-        try {
-            if (event.type === 'ebdz') {
-                if (ebdzThreads.has(event.thread_id)) continue;
-                ebdzThreads.add(event.thread_id);
-                await post(`/api/series/${seriesId}/ebdz-match`, { thread_id: event.thread_id });
-            } else if (event.type === 'rss') {
-                await post('/api/ebdz/rss/match-override', { link: event.link || '', title: event.title || '', series_id: seriesId });
-            } else if (event.type === 'telegram') {
-                await post('/api/telegram-channels/match-override', { filename: event.filename, series_id: seriesId });
-            }
-        } catch (error) {
-            errors.push(`${event.title || event.filename || ''} : ${error.message}`);
-        }
-    }
-    closeTelegramMatchOverrideModal();
-    if (errors.length) alert(`❌ ${errors.length} album(s) non rattaché(s) :\n${errors.slice(0, 5).join('\n')}`);
-    loadNouveautesEvents(false, false);
-}
-
-// Modale de rattachement manuel d'un sujet EBDZ depuis Nouveautés. Contrairement
-// au raccourci historique vers /series/<id>, elle est également disponible quand le sujet
-// n'est associé à aucune série locale.
-async function openEbdzThreadMatchModal(threadId, threadTitle, currentSeriesId) {
-    let modal = document.getElementById('ebdz-thread-match-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'ebdz-thread-match-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    modal.innerHTML = '<div class="modal-content"><div class="loading"><div class="spinner"></div></div></div>';
-    modal.classList.add('active');
-    try {
-        const libs = await (await fetch('/api/libraries')).json();
-        const perLibrary = await Promise.all((Array.isArray(libs) ? libs : []).map(lib => fetch(`/api/library/${lib.id}/series`).then(r => r.json()).catch(() => [])));
-        const candidates = perLibrary.flat();
-        modal.innerHTML = `
-            <div class="modal-content match-series-modal">
-                <span class="close-modal" onclick="closeEbdzThreadMatchModal()" aria-label="Fermer">×</span>
-                <h2 class="modal-title">${svgIcon('link')} Matcher la série</h2>
-                <p class="modal-subtitle">Choisissez la série de ce sujet EBDZ :</p>
-                <div class="match-series-file">${escapeHtml(threadTitle)}</div>
-                <div id="ebdz-thread-match-candidates"></div>
-            </div>`;
-        _renderMatchSeriesPicker('ebdz-match', {
-            container: document.getElementById('ebdz-thread-match-candidates'),
-            candidates, currentSeriesId,
-            defaultNewName: String(threadTitle || '').replace(/\s*[\[(].*$/, '').trim(),
-            onChosen: seriesId => confirmEbdzThreadMatch(threadId, seriesId),
-            onNameOnly: (title, url) => confirmNouveautesNameOverride([{ source: 'ebdz', thread_id: threadId }], title, url),
-            onCancel: closeEbdzThreadMatchModal,
-        });
-    } catch (error) {
-        modal.innerHTML = `<div class="modal-content"><span class="close-modal" onclick="closeEbdzThreadMatchModal()">×</span><div class="no-data"><p>❌ ${escapeHtml(error.message)}</p></div></div>`;
-    }
-}
-
-function closeEbdzThreadMatchModal() {
-    document.getElementById('ebdz-thread-match-modal')?.classList.remove('active');
-}
-
-async function confirmEbdzThreadMatch(threadId, seriesId) {
-    try {
-        const response = await fetch(`/api/series/${seriesId}/ebdz-match`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ thread_id: threadId })
-        });
-        const data = await response.json();
-        if (!response.ok || !data.success) throw new Error(data.error || 'Match impossible');
-        closeEbdzThreadMatchModal();
-        loadNouveautesEvents(false, false);
-    } catch (error) {
-        alert('❌ ' + error.message);
+        modal.innerHTML = `<div class="modal-content"><span class="close-modal" onclick="closeNouveautesMatchModal()">×</span><div class="no-data"><p>❌ ${escapeHtml(error.message)}</p></div></div>`;
     }
 }
 
@@ -2060,7 +1906,7 @@ function _groupNouveautesSeriesRows(body) {
             pencil.addEventListener('click', ev => {
                 ev.preventDefault();
                 ev.stopPropagation();
-                openNouveautesGroupMatchModal(indices, first.dataset.seriesName || '');
+                openNouveautesMatchModal(indices.map(i => allNouveautesEvents[i]), first.dataset.seriesName || '');
             });
             // Surveillance : une propriété de la série, affichée une seule fois sur son en-tête.
             const monitored = members.some(r => r.querySelector('.badge-monitored'));

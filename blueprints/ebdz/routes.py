@@ -1331,72 +1331,137 @@ def _visible_rss_entries(entries, blocked_extensions):
     )]
 
 
+@ebdz_bp.route('/nouveautes/match', methods=['POST'])
 @ebdz_bp.route('/nouveautes/name-override', methods=['POST'])
-def nouveautes_name_override():
-    """Associe une ou plusieurs entrées Nouveautés (quelle que soit la source : EBDZ, RSS/VK
-    ou Telegram) à un nom de série et/ou une fiche Bédéthèque SANS créer la série en base."""
-    from series_identity import save_nouveautes_name_override
+def nouveautes_match():
+    """Point d'entrée unique de Nouveautés (EBDZ, RSS/VK, Telegram, entrée unique ou groupe) :
+    - avec `series_id` : rattache toutes les entrées à une série de la bibliothèque ;
+    - sans `series_id` (avec `title` et éventuellement `bedetheque_url`) : associe un nom
+      et/ou une fiche Bédéthèque sans créer de série sur le serveur."""
+    from series_identity import save_nouveautes_name_override, clear_nouveautes_name_override
     from blueprints.missing_monitor.new_file_handler import _canonical_ebdz_thread_id
     from blueprints.library.routes import get_db_connection, _normalize_title_for_match
     from blueprints.library.scanner import LibraryScanner
 
     data = request.get_json(silent=True) or {}
+    raw_series_id = data.get('series_id')
+    series_id = None
+    if raw_series_id is not None and raw_series_id != '':
+        try:
+            series_id = int(raw_series_id)
+        except (TypeError, ValueError):
+            return jsonify({'success': False, 'error': 'series_id invalide'}), 400
+
     title = str(data.get('title') or '').strip()
     bedetheque_url = str(data.get('bedetheque_url') or '').strip().rstrip('/')
-    if not title:
-        return jsonify({'success': False, 'error': 'Nom de série requis'}), 400
+    if series_id is None and not title:
+        return jsonify({'success': False, 'error': 'Série ou nom requis'}), 400
+
+    if series_id is not None:
+        conn = get_db_connection()
+        try:
+            row = conn.execute('SELECT id, title FROM series WHERE id = ?', (series_id,)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return jsonify({'success': False, 'error': 'Série introuvable'}), 404
+        title = row[1] or title
 
     raw_items = data.get('items') if isinstance(data.get('items'), list) else [data]
-    rss_changed = False
     rss_overrides = None
+    rss_changed = False
+    touched_rss = False
     updated = 0
 
     for entry in raw_items:
         if not isinstance(entry, dict):
             continue
         source = str(entry.get('source') or entry.get('type') or '').strip().lower()
-        key = None
         if source == 'rss':
-            identity = str(entry.get('link') or entry.get('item_title') or '').strip()
+            link = str(entry.get('link') or '').strip()
+            item_title = str(entry.get('item_title') or entry.get('title') or '').strip()
+            identity = link or item_title
             if not identity:
                 continue
-            key = f'rss:{identity}'
+            touched_rss = True
             if rss_overrides is None:
                 rss_overrides = _load_rss_match_overrides()
-            for k in (str(entry.get('link') or '').strip(), str(entry.get('item_title') or '').strip()):
-                if k and k in rss_overrides:
-                    del rss_overrides[k]
-                    rss_changed = True
+            if series_id is not None:
+                clear_nouveautes_name_override(f'rss:{identity}')
+                if link:
+                    clear_nouveautes_name_override(f'rss:{link}')
+                if item_title:
+                    clear_nouveautes_name_override(f'rss:{item_title}')
+                rss_overrides[identity] = series_id
+                rss_changed = True
+            else:
+                for k in (link, item_title):
+                    if k and k in rss_overrides:
+                        del rss_overrides[k]
+                        rss_changed = True
+                save_nouveautes_name_override(f'rss:{identity}', title, bedetheque_url)
+            updated += 1
         elif source == 'telegram':
             filename = str(entry.get('filename') or '').strip()
             if not filename:
                 continue
             parsed = LibraryScanner.parse_filename(filename).get('title', '')
             norm = _normalize_title_for_match(parsed)
-            key = f'telegram:{norm}' if norm else f'telegram_file:{filename}'
-            if norm:
+            if series_id is not None:
+                if not norm:
+                    continue
+                clear_nouveautes_name_override(f'telegram:{norm}')
+                clear_nouveautes_name_override(f'telegram_file:{filename}')
                 conn = get_db_connection()
                 try:
-                    conn.execute('DELETE FROM telegram_title_overrides WHERE normalized_title = ?', (norm,))
+                    conn.execute(
+                        'INSERT INTO telegram_title_overrides (normalized_title, series_id) VALUES (?, ?) '
+                        'ON CONFLICT(normalized_title) DO UPDATE SET series_id = excluded.series_id',
+                        (norm, series_id),
+                    )
                     conn.commit()
                 finally:
                     conn.close()
+            else:
+                key = f'telegram:{norm}' if norm else f'telegram_file:{filename}'
+                if norm:
+                    conn = get_db_connection()
+                    try:
+                        conn.execute('DELETE FROM telegram_title_overrides WHERE normalized_title = ?', (norm,))
+                        conn.commit()
+                    finally:
+                        conn.close()
+                save_nouveautes_name_override(key, title, bedetheque_url)
+            updated += 1
         elif source == 'ebdz':
-            thread = _canonical_ebdz_thread_id(entry.get('thread_id'), entry.get('thread_url'))
+            thread_url = str(entry.get('thread_url') or entry.get('url') or '').strip()
+            thread = _canonical_ebdz_thread_id(entry.get('thread_id'), thread_url)
             if not thread:
                 continue
-            key = f'ebdz:{thread}'
-            conn = get_db_connection()
-            try:
-                conn.execute('UPDATE series SET ebdz_thread_id = NULL, ebdz_thread_url = NULL WHERE ebdz_thread_id = ?', (thread,))
-                conn.commit()
-            finally:
-                conn.close()
-        else:
-            continue
-
-        save_nouveautes_name_override(key, title, bedetheque_url)
-        updated += 1
+            if series_id is not None:
+                clear_nouveautes_name_override(f'ebdz:{thread}')
+                url_val = thread_url or f'https://www.ebdz.net/forum/showthread.php?tid={thread}'
+                conn = get_db_connection()
+                try:
+                    conn.execute(
+                        'UPDATE series SET ebdz_thread_id = ?, ebdz_thread_url = ? WHERE id = ?',
+                        (thread, url_val, series_id),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+            else:
+                conn = get_db_connection()
+                try:
+                    conn.execute(
+                        'UPDATE series SET ebdz_thread_id = NULL, ebdz_thread_url = NULL WHERE ebdz_thread_id = ?',
+                        (thread,),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+                save_nouveautes_name_override(f'ebdz:{thread}', title, bedetheque_url)
+            updated += 1
 
     if not updated:
         return jsonify({'success': False, 'error': 'Aucune entrée valide à associer'}), 400
@@ -1408,7 +1473,7 @@ def nouveautes_name_override():
             json.dump(rss_overrides, handle, ensure_ascii=False)
         os.replace(temp, path)
 
-    if any(str((e or {}).get('source') or (e or {}).get('type') or '').lower() == 'rss' for e in raw_items if isinstance(e, dict)):
+    if touched_rss:
         cache_path = _rss_persistent_cache_path()
         def invalidate(cache):
             for cached in cache.values():
@@ -1416,14 +1481,17 @@ def nouveautes_name_override():
                     cached.pop('annotated_entries', None)
         _update_rss_cache(cache_path, invalidate)
 
-    if bedetheque_url:
+    if series_id is None and bedetheque_url:
         try:
             from blueprints.bedetheque.origins import prefetch_origins_async
             prefetch_origins_async(current_app.config.get('DATABASE'), [bedetheque_url])
         except Exception:
             pass
 
-    return jsonify({'success': True, 'updated': updated, 'title': title, 'bedetheque_url': bedetheque_url})
+    return jsonify({
+        'success': True, 'updated': updated, 'series_id': series_id,
+        'title': title, 'bedetheque_url': bedetheque_url,
+    })
 
 
 @ebdz_bp.route('/rss/match-override', methods=['POST'])
