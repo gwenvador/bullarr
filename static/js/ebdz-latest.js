@@ -987,6 +987,7 @@ function _nouveautesMatchedHtml(event) {
 // fenêtre de recherche avec couvertures (match-modal.js) et mémorise la fiche choisie pour la série à créer.
 const _nouveautesNewSeriesPicks = {};
 let _nouveautesMatchTargetPrefix = null;
+let _nouveautesMatchContextFiles = [];
 
 function _nouveautesTitleToSeriesName(title) {
     return String(title || '').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1018,7 +1019,10 @@ function openNouveautesBedethequeMatchModal(prefix) {
     // Replacée en fin de <body> à chaque ouverture: elle doit passer au-dessus de la fenêtre de rattachement.
     document.body.appendChild(modal);
     modal.classList.add('active');
-    document.getElementById('nouveautes-bedetheque-match-body').innerHTML = buildMatchModalBodyHtml({
+    const filesBanner = (_nouveautesMatchContextFiles && _nouveautesMatchContextFiles.length)
+        ? `<div class="match-series-file" style="margin-top:8px; max-height:110px; overflow-y:auto;">${_nouveautesMatchContextFiles.map(f => escapeHtml(f)).join('<br>')}</div>`
+        : '';
+    document.getElementById('nouveautes-bedetheque-match-body').innerHTML = filesBanner + buildMatchModalBodyHtml({
         logoSrc: '/static/img/bedetheque-logo.png',
         title: 'Matcher sur Bedetheque',
         helpText: "Cherchez par titre ou collez directement l'URL de la fiche série Bedetheque.",
@@ -1258,19 +1262,34 @@ async function openNouveautesMatchModal(events, displayLabel = null) {
         const candidates = perLibrary.flat();
         const first = list[0];
         const currentSeriesId = (first.type === 'ebdz' ? first.matched_series_id : first.series_id) ?? null;
-        const rawLabel = displayLabel || first.filename || first.title || '';
+        const fullFiles = [];
+        list.forEach(ev => {
+            if (ev.type === 'ebdz' && Array.isArray(ev.links) && ev.links.length) {
+                ev.links.forEach(l => {
+                    const n = l && l.filename ? decodeFilename(l.filename) : '';
+                    if (n && !fullFiles.includes(n)) fullFiles.push(n);
+                });
+            }
+            const fallback = ev.filename || ev.title || '';
+            if (fallback && (!fullFiles.length || ev.type !== 'ebdz') && !fullFiles.includes(fallback)) {
+                fullFiles.push(fallback);
+            }
+        });
+        _nouveautesMatchContextFiles = fullFiles;
+        const rawLabel = displayLabel || fullFiles[0] || first.filename || first.title || '';
         const defaultNewName = _nouveautesTitleToSeriesName(
             String(rawLabel).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ').replace(/\s*[\[(].*$/, '').trim()
         );
         const subtitle = list.length > 1
             ? `Choisissez la série des <strong>${list.length} albums</strong> de ce groupe :`
             : 'Choisissez la série de cette nouveauté :';
+        const filesHtml = (fullFiles.length ? fullFiles : [rawLabel]).map(f => escapeHtml(f)).join('<br>');
         modal.innerHTML = `
             <div class="modal-content match-series-modal">
                 <span class="close-modal" onclick="closeNouveautesMatchModal()" aria-label="Fermer">×</span>
                 <h2 class="modal-title">${svgIcon('link')} Matcher la série</h2>
                 <p class="modal-subtitle">${subtitle}</p>
-                <div class="match-series-file">${escapeHtml(rawLabel)}</div>
+                <div class="match-series-file" style="max-height:140px; overflow-y:auto;">${filesHtml}</div>
                 <div id="nouveautes-match-candidates"></div>
             </div>`;
         _renderMatchSeriesPicker('nouveautes-match', {
