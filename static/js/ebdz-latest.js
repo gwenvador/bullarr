@@ -1317,7 +1317,7 @@ async function openNouveautesMatchModal(events, displayLabel = null) {
             }
         });
         _nouveautesMatchContextFiles = fullFiles;
-        const rawLabel = displayLabel || fullFiles[0] || first.filename || first.title || '';
+        const rawLabel = fullFiles[0] || displayLabel || first.filename || first.title || '';
         const defaultNewName = _nouveautesTitleToSeriesName(
             String(rawLabel).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ').replace(/\s*[\[(].*$/, '').trim()
         );

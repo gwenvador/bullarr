@@ -111,11 +111,7 @@ ACTIONS = {
     'settings.auto_acquire_missing_files': ('auto_acquire', 'Recherche automatique lancée'),
     'settings.remove_missing_files_series_record': ('delete', 'Fiche de fichiers manquants retirée'),
     # Sources
-    'ebdz.scrape': ('scrape', 'Scrap EBDZ'),
     'ebdz.rss_match_override': ('match', 'Correspondance RSS forcée'),
-    'telegram_channels.scrape': ('scrape', 'Scrap Telegram'),
-    'telegram_channels.backfill_start': ('scrape', 'Rattrapage Telegram lancé'),
-    'telegram_channels.backfill_stop': ('scrape', 'Rattrapage Telegram arrêté'),
     'telegram_channels.add_channel': ('settings', 'Canal Telegram ajouté'),
     'telegram_channels.remove_channel': ('settings', 'Canal Telegram retiré'),
     'telegram_channels.set_match_override': ('match', 'Correspondance Telegram forcée'),
