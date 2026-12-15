@@ -1479,7 +1479,7 @@ def nouveautes_match():
             for cached in cache.values():
                 if isinstance(cached, dict):
                     cached.pop('annotated_entries', None)
-        _update_rss_cache(cache_path, invalidate)
+        _update_rss_persistent_cache(cache_path, invalidate)
 
     if series_id is None and bedetheque_url:
         try:
