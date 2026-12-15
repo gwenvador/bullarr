@@ -739,7 +739,7 @@ function buildPosterCardHtml(s) {
         <div class="poster-image-wrapper">
             ${imageHtml}
             ${buildPosterStatusBadgeHtml(s)}
-            <a class="poster-link" href="/series/${s.id}" aria-label="Ouvrir ${escapeHtml(s.title)}" onclick="event.stopPropagation()"></a>
+            <a class="poster-link" href="/series/${s.id}" title="${escapeHtml(s.title)}" aria-label="Ouvrir ${escapeHtml(s.title)}" onclick="event.stopPropagation()"></a>
             <label class="poster-select" onclick="event.stopPropagation()" title="Sélectionner">
                 <input type="checkbox" class="series-select-checkbox" data-series-id="${s.id}" ${selected ? 'checked' : ''} onchange="toggleSeriesSelection(${s.id}, this.checked)" aria-label="Sélectionner ${escapeHtml(s.title)}">
                 <span class="poster-select-box" aria-hidden="true">${svgIcon('check')}</span>
@@ -1574,17 +1574,48 @@ function setPosterScale(value) {
     applyPosterScale();
 }
 
+function _posterDetailsVisible() {
+    try { return localStorage.getItem('posterDetailsVisible') !== '0'; } catch (e) { return true; }
+}
+
+function applyPosterDetails() {
+    const visible = _posterDetailsVisible();
+    const grid = document.getElementById('series-grid');
+    if (grid) grid.classList.toggle('poster-details-hidden', !visible);
+    const btn = document.getElementById('poster-details-toggle-btn');
+    if (btn) {
+        btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+        btn.classList.toggle('active', visible);
+        btn.title = visible
+            ? 'Masquer les détails sur les miniatures (En cours, Finie, volumes)'
+            : 'Afficher les détails sur les miniatures (En cours, Finie, volumes)';
+        const iconWrap = btn.querySelector('.toolbar-btn-icon');
+        if (iconWrap && typeof svgIcon === 'function') {
+            iconWrap.innerHTML = svgIcon(visible ? 'eye' : 'eye-off');
+        }
+    }
+}
+
+function togglePosterDetails() {
+    const next = !_posterDetailsVisible();
+    try { localStorage.setItem('posterDetailsVisible', next ? '1' : '0'); } catch (e) { /* stockage indisponible */ }
+    applyPosterDetails();
+}
+
 function updateViewSwitcherButtons() {
     document.querySelectorAll('.view-switch-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.view === seriesViewMode);
     });
     const columnsSection = document.getElementById('table-columns-section');
     if (columnsSection) columnsSection.style.display = seriesViewMode === 'table' ? '' : 'none';
-    // Vue tableau : export CSV de toutes les BD de la bibliothèque (reading_history.py).
+    // Export CSV disponible dans toutes les vues (affiches, aperçu, tableau).
     const exportButton = document.getElementById('table-export-csv-btn');
-    if (exportButton) exportButton.style.display = seriesViewMode === 'table' ? '' : 'none';
+    if (exportButton) exportButton.style.display = '';
     const posterSize = document.getElementById('poster-size-control');
     if (posterSize) posterSize.style.display = seriesViewMode === 'poster' ? '' : 'none';
+    const posterDetailsBtn = document.getElementById('poster-details-toggle-btn');
+    if (posterDetailsBtn) posterDetailsBtn.style.display = seriesViewMode === 'poster' ? '' : 'none';
+    applyPosterDetails();
     // Mode « Sélectionner » : vue affiches seulement (le tableau a ses propres cases).
     const selectButton = document.getElementById('series-select-mode-btn');
     if (selectButton) selectButton.style.display = seriesViewMode === 'poster' ? '' : 'none';

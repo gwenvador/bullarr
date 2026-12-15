@@ -3780,6 +3780,15 @@ body.comic-reader-open { overflow: hidden; }
     text-overflow: ellipsis;
     line-height: 1.3;
 }
+.poster-details-hidden .poster-status-badge,
+.poster-details-hidden .poster-corner,
+.poster-details-hidden .poster-footer {
+    display: none;
+}
+#poster-details-toggle-btn.active {
+    color: var(--color-accent);
+    border-color: color-mix(in srgb, var(--color-accent) 40%, var(--color-border));
+}
 .poster-footer-meta {
     font-size: 0.76em;
     color: var(--color-text-muted);
