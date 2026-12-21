@@ -2439,3 +2439,88 @@ window.addEventListener('download-clients-ready', () => {
 });
 
 loadNouveautesEvents();
+
+
+// --- Exclusions / filtrage permanent des Nouveautés ---
+let _nouveautesExclusions = [];
+
+function _updateNouveautesExclusionsBadge() {
+    const el = document.getElementById('nouveautesExclusionsCount');
+    if (el) el.textContent = _nouveautesExclusions.length ? `(${_nouveautesExclusions.length})` : '';
+}
+
+function _renderNouveautesExclusionsList() {
+    const list = document.getElementById('nouveautesExclusionsList');
+    if (!list) return;
+    if (!_nouveautesExclusions.length) {
+        list.innerHTML = '<div style="opacity:0.65; font-size:0.9em; padding:8px 0;">Aucun mot-clé masqué.</div>';
+        return;
+    }
+    list.innerHTML = _nouveautesExclusions.map(ex => `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-radius:8px; background:var(--bg-secondary, rgba(128,128,128,0.12));">
+            <span style="word-break:break-word;">${escapeHtml(ex.pattern)}</span>
+            <button type="button" class="btn" style="padding:4px 8px; font-size:0.85em;" onclick="deleteNouveautesExclusion(${ex.id})" title="Retirer">✕</button>
+        </div>
+    `).join('');
+}
+
+async function loadNouveautesExclusions() {
+    try {
+        const res = await fetch('/api/nouveautes/exclusions');
+        const data = await res.json();
+        if (data && data.success) {
+            _nouveautesExclusions = data.exclusions || [];
+            _updateNouveautesExclusionsBadge();
+            _renderNouveautesExclusionsList();
+        }
+    } catch (_) {}
+}
+
+async function openNouveautesExclusionsModal(prefill = '') {
+    const modal = document.getElementById('nouveautesExclusionsModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    const input = document.getElementById('nouveautesExclusionInput');
+    if (input) {
+        if (prefill) input.value = prefill;
+        setTimeout(() => input.focus(), 50);
+    }
+    await loadNouveautesExclusions();
+}
+
+function closeNouveautesExclusionsModal() {
+    const modal = document.getElementById('nouveautesExclusionsModal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function addNouveautesExclusion(patternOverride) {
+    const input = document.getElementById('nouveautesExclusionInput');
+    const pattern = (patternOverride != null ? String(patternOverride) : (input ? input.value : '')).trim();
+    if (!pattern) return;
+    const res = await fetch('/api/nouveautes/exclusions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pattern }),
+    });
+    const data = await res.json();
+    if (data && data.success) {
+        _nouveautesExclusions = data.exclusions || [];
+        if (input && patternOverride == null) input.value = '';
+        _updateNouveautesExclusionsBadge();
+        _renderNouveautesExclusionsList();
+        if (typeof loadNouveautesEvents === 'function') loadNouveautesEvents(false);
+    }
+}
+
+async function deleteNouveautesExclusion(id) {
+    const res = await fetch(`/api/nouveautes/exclusions/${id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (data && data.success) {
+        _nouveautesExclusions = data.exclusions || [];
+        _updateNouveautesExclusionsBadge();
+        _renderNouveautesExclusionsList();
+        if (typeof loadNouveautesEvents === 'function') loadNouveautesEvents(false);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => { loadNouveautesExclusions(); });

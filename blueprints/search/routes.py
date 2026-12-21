@@ -473,3 +473,30 @@ def search_prowlarr_api():
             'success': False,
             'error': 'Erreur interne'
         }), 500
+
+
+@search_bp.route('/api/nouveautes/exclusions', methods=['GET'])
+def nouveautes_exclusions_list():
+    from blueprints.ebdz.exclusions import list_exclusions
+    return jsonify({'success': True, 'exclusions': list_exclusions(current_app.config.get('DATABASE'))})
+
+
+@search_bp.route('/api/nouveautes/exclusions', methods=['POST'])
+def nouveautes_exclusions_add():
+    from blueprints.ebdz.exclusions import add_exclusion
+    data = request.get_json(silent=True) or {}
+    pattern = (data.get('pattern') or '').strip()
+    if not pattern:
+        return jsonify({'success': False, 'error': 'Mot-clé requis'}), 400
+    try:
+        items = add_exclusion(current_app.config.get('DATABASE'), pattern)
+        return jsonify({'success': True, 'exclusions': items})
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+
+
+@search_bp.route('/api/nouveautes/exclusions/<int:excl_id>', methods=['DELETE'])
+def nouveautes_exclusions_delete(excl_id):
+    from blueprints.ebdz.exclusions import delete_exclusion
+    items = delete_exclusion(current_app.config.get('DATABASE'), excl_id)
+    return jsonify({'success': True, 'exclusions': items})

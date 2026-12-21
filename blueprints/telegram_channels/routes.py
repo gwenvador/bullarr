@@ -692,6 +692,10 @@ def latest():
     older_than_days = request.args.get('older_than_days', type=int)
     files = get_latest_files(days=days, limit=limit, older_than_days=older_than_days)
     files = _annotate_already_in_library(files)
+    from blueprints.ebdz.exclusions import load_normalized_exclusions, is_entry_excluded
+    _tg_excl = load_normalized_exclusions(current_app.config.get('DATABASE'))
+    if _tg_excl:
+        files = [f for f in files if not is_entry_excluded(f, _tg_excl)]
     from blueprints.bedetheque.origins import known_origins_for
     return jsonify({'success': True, 'files': files,
                     'origins': known_origins_for(current_app.config.get('DATABASE'), files)})

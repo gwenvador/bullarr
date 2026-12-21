@@ -599,6 +599,13 @@ def latest_scrape():
                     thread['bedetheque_title'] = catalog.get('title')
                     thread['bedetheque_url'] = catalog.get('url')
 
+        from blueprints.ebdz.exclusions import load_normalized_exclusions, is_entry_excluded
+        _excl = load_normalized_exclusions(current_app.config.get('DATABASE'))
+        if _excl:
+            for session in sessions:
+                session['results'] = [t for t in session['results'] if not is_entry_excluded(t, _excl)]
+            sessions = [s for s in sessions if s['results']]
+
         from blueprints.bedetheque.origins import known_origins_for
         return jsonify({
             'success': True,
@@ -680,9 +687,15 @@ def nouveautes_new_count():
         cursor = conn.cursor()
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='ed2k_links'")
         ebdz_count = 0
+        from blueprints.ebdz.exclusions import load_normalized_exclusions, is_text_excluded
+        _nc_excl = load_normalized_exclusions(current_app.config.get('DATABASE'))
         if cursor.fetchone():
-            cursor.execute('SELECT COUNT(DISTINCT thread_id) FROM ed2k_links WHERE date_scraped > ?', (since_sql,))
-            ebdz_count = cursor.fetchone()[0] or 0
+            if _nc_excl:
+                cursor.execute('SELECT DISTINCT thread_id, thread_title FROM ed2k_links WHERE date_scraped > ?', (since_sql,))
+                ebdz_count = sum(1 for _tid, _title in cursor.fetchall() if not is_text_excluded(_title, _nc_excl))
+            else:
+                cursor.execute('SELECT COUNT(DISTINCT thread_id) FROM ed2k_links WHERE date_scraped > ?', (since_sql,))
+                ebdz_count = cursor.fetchone()[0] or 0
         conn.close()
 
         telegram_count = 0
@@ -692,8 +705,12 @@ def nouveautes_new_count():
             tg_cursor = tg_conn.cursor()
             tg_cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='telegram_files'")
             if tg_cursor.fetchone():
-                tg_cursor.execute('SELECT COUNT(*) FROM telegram_files WHERE message_date > ?', (since_sql,))
-                telegram_count = tg_cursor.fetchone()[0] or 0
+                if _nc_excl:
+                    tg_cursor.execute('SELECT filename, channel_title FROM telegram_files WHERE message_date > ?', (since_sql,))
+                    telegram_count = sum(1 for _fn, _ch in tg_cursor.fetchall() if not is_text_excluded(f'{_fn or ""} {_ch or ""}', _nc_excl))
+                else:
+                    tg_cursor.execute('SELECT COUNT(*) FROM telegram_files WHERE message_date > ?', (since_sql,))
+                    telegram_count = tg_cursor.fetchone()[0] or 0
             tg_conn.close()
         except Exception:
             pass
@@ -1783,6 +1800,10 @@ def rss_latest():
             if _rss_entry_key(entry) in annotated_by_key
             else {**entry, 'type': 'rss', 'feed_name': name, 'annotation_pending': True}
             for entry in requested_entries)
+    from blueprints.ebdz.exclusions import load_normalized_exclusions, is_entry_excluded
+    _rss_excl = load_normalized_exclusions(current_app.config.get('DATABASE'))
+    if _rss_excl:
+        events = [e for e in events if not is_entry_excluded(e, _rss_excl)]
     events.sort(key=lambda item: item.get('date', ''), reverse=True)
     # refreshing : un flux est en cours d'actualisation en arrière-plan (la page redemande bientôt).
     refreshing = _rss_reannotation_in_progress() or any(e.get('annotation_pending') for e in events) or any(
