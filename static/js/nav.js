@@ -146,31 +146,124 @@ function initThemeToggle() {
 // du serveur (App Links liés à l'hôte de chaque installation) ; il ouvre en revanche
 // bullarr://<même chemin que la page> (bullarr://series/12, bullarr://import…).
 // bullarr://auth est réservé au retour SSO de l'appli.
+const _AUTO_OPEN_APP_KEY = 'bullarr_auto_open_app';
+const _STAY_WEB_KEY = 'bullarr_stay_web';
+
+function _isAndroidBrowser() {
+    return /Android/i.test(navigator.userAgent || '');
+}
+
 function _openInAppUrl() {
     const path = (location.pathname || '/').replace(/^\/+/, '').replace(/\/+$/, '');
     if (/^(auth|login|logout)(\/|$)/.test(path)) return null;
     return `bullarr://${path}`;
 }
 
+function _isAutoOpenAppEnabled() {
+    try { return localStorage.getItem(_AUTO_OPEN_APP_KEY) === '1'; } catch (_) { return false; }
+}
+
+function _setAutoOpenApp(enabled) {
+    try {
+        if (enabled) localStorage.setItem(_AUTO_OPEN_APP_KEY, '1');
+        else localStorage.removeItem(_AUTO_OPEN_APP_KEY);
+    } catch (_) {}
+}
+
+function _showAutoOpenFallbackBanner(url) {
+    const mount = () => {
+        if (document.visibilityState !== 'visible' || document.querySelector('.open-app-hint')) return;
+        const hint = document.createElement('div');
+        hint.className = 'open-app-hint';
+        hint.innerHTML = `<a href="${url}" style="font-weight:600; text-decoration:underline;">Ouvrir dans l'appli Bullarr</a> · <a href="#" data-act="stay">Rester sur le web</a> · <a href="#" data-act="off">Désactiver l'ouverture auto</a>`;
+        hint.querySelector('[data-act="stay"]')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            try { sessionStorage.setItem(_STAY_WEB_KEY, '1'); } catch (_) {}
+            hint.remove();
+        });
+        hint.querySelector('[data-act="off"]')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            _setAutoOpenApp(false);
+            hint.remove();
+        });
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Fermer');
+        close.addEventListener('click', () => hint.remove());
+        hint.appendChild(close);
+        document.body.appendChild(hint);
+        setTimeout(() => hint.remove(), 12000);
+    };
+    if (document.body) mount();
+    else document.addEventListener('DOMContentLoaded', mount, { once: true });
+}
+
+// Redirection automatique dès l'ouverture d'un lien externe sur Android (notifications,
+// favoris, liens partagés) une fois que l'utilisateur a activé l'ouverture dans l'appli.
+(function _maybeAutoOpenInApp() {
+    if (!_isAndroidBrowser()) return;
+    try {
+        const params = new URLSearchParams(location.search);
+        if (params.get('web') === '1') {
+            sessionStorage.setItem(_STAY_WEB_KEY, '1');
+            return;
+        }
+        if (sessionStorage.getItem(_STAY_WEB_KEY) === '1') return;
+    } catch (_) {}
+    if (!_isAutoOpenAppEnabled()) return;
+    const url = _openInAppUrl();
+    if (!url) return;
+    // Navigation interne sur le site web : ne pas rediriger en boucle.
+    try {
+        if (document.referrer && new URL(document.referrer).origin === location.origin) return;
+        const last = sessionStorage.getItem('bullarr_last_auto_open') || '';
+        const [lastPath, lastTs] = last.split('@');
+        if (lastPath === location.pathname && Date.now() - Number(lastTs || 0) < 10000) return;
+        sessionStorage.setItem('bullarr_last_auto_open', `${location.pathname}@${Date.now()}`);
+    } catch (_) {}
+    // Déclenche le schéma bullarr:// (compatible APK public GitHub / F-Droid / Obtainium).
+    window.location.href = url;
+    // Si le navigateur bloque la redirection sans clic ou si l'utilisateur revient en arrière,
+    // propose un bandeau 1-clic avec option pour rester sur le web ou désactiver.
+    setTimeout(() => _showAutoOpenFallbackBanner(url), 900);
+})();
+
 function initOpenInAppButton() {
-    if (!/Android/i.test(navigator.userAgent || '')) return;
+    if (!_isAndroidBrowser()) return;
     const headerContent = document.querySelector('.header-content');
     const url = _openInAppUrl();
     if (!headerContent || !url || document.querySelector('.header-open-app')) return;
     const link = document.createElement('a');
     link.className = 'header-search-btn header-open-app';
     link.href = url;
-    link.setAttribute('data-tooltip', "Ouvrir dans l'appli Bullarr");
-    link.setAttribute('aria-label', "Ouvrir dans l'appli Bullarr");
+    const refreshTip = () => {
+        const autoOn = _isAutoOpenAppEnabled();
+        const tip = autoOn
+            ? "Ouvrir dans l'appli Bullarr (ouverture auto activée)"
+            : "Ouvrir dans l'appli Bullarr (active l'ouverture auto)";
+        link.setAttribute('data-tooltip', tip);
+        link.setAttribute('aria-label', tip);
+        link.style.color = autoOn ? 'var(--primary-color, #4f46e5)' : '';
+    };
+    refreshTip();
     link.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>';
-    // Appli absente : le lien ne fait rien. Si la page est toujours au premier plan peu après,
-    // on indique où l'installer.
+    // Un clic ouvre l'appli et mémorise l'ouverture automatique pour les prochains liens.
     link.addEventListener('click', () => {
+        _setAutoOpenApp(true);
+        try { sessionStorage.removeItem(_STAY_WEB_KEY); } catch (_) {}
+        refreshTip();
         setTimeout(() => {
             if (document.visibilityState !== 'visible' || document.querySelector('.open-app-hint')) return;
             const hint = document.createElement('div');
             hint.className = 'open-app-hint';
-            hint.innerHTML = "L'appli Bullarr ne s'est pas ouverte ? <a href=\"https://gwenvador.github.io/bullarr-android/repo/\" target=\"_blank\" rel=\"noopener noreferrer\">L'installer (F-Droid)</a> ou <a href=\"https://github.com/gwenvador/bullarr-android/releases/latest\" target=\"_blank\" rel=\"noopener noreferrer\">télécharger l'APK</a>.";
+            hint.innerHTML = "L'appli Bullarr ne s'est pas ouverte ? <a href=\"https://gwenvador.github.io/bullarr-android/repo/\" target=\"_blank\" rel=\"noopener noreferrer\">L'installer (F-Droid)</a> ou <a href=\"https://github.com/gwenvador/bullarr-android/releases/latest\" target=\"_blank\" rel=\"noopener noreferrer\">télécharger l'APK</a> · <a href=\"#\" data-act=\"off\">Désactiver auto</a>";
+            hint.querySelector('[data-act="off"]')?.addEventListener('click', (e) => {
+                e.preventDefault();
+                _setAutoOpenApp(false);
+                refreshTip();
+                hint.remove();
+            });
             const close = document.createElement('button');
             close.type = 'button';
             close.textContent = '×';
