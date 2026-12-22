@@ -325,13 +325,13 @@ def attach_series_to_pending_download(client: str, series_id: int, link: Optiona
                 return False
             cursor = conn.execute(
                 "UPDATE active_downloads SET series_id = ? WHERE client = 'amule' AND client_item_id = ? "
-                "AND status = 'pending' AND series_id IS NULL",
+                "AND status IN ('pending', 'completed') AND series_id IS NULL",
                 (series_id, item_id.lower())
             )
         elif client == 'telegram' and channel and message_id is not None:
             cursor = conn.execute(
                 "UPDATE active_downloads SET series_id = ? WHERE client = 'telegram' AND channel = ? "
-                "AND message_id = ? AND status = 'pending' AND series_id IS NULL",
+                "AND message_id = ? AND status IN ('pending', 'completed') AND series_id IS NULL",
                 (series_id, channel, message_id)
             )
         elif client in ('qbittorrent', 'rtorrent', 'deluge', 'vk') and title:
@@ -339,7 +339,7 @@ def attach_series_to_pending_download(client: str, series_id: int, link: Optiona
             # série : la ligne en attente, sans série, est retrouvée par son titre.
             cursor = conn.execute(
                 "UPDATE active_downloads SET series_id = ? WHERE id = (SELECT id FROM active_downloads "
-                "WHERE client = ? AND title = ? AND status = 'pending' AND series_id IS NULL "
+                "WHERE client = ? AND title = ? AND status IN ('pending', 'completed') AND series_id IS NULL "
                 "ORDER BY id DESC LIMIT 1)",
                 (series_id, client, title)
             )
