@@ -227,6 +227,7 @@ function _readLibraryCache() {
 function _writeLibraryCache(series, stats) {
     try {
         localStorage.setItem(_libraryCacheKey(), JSON.stringify({ series, stats, ts: Date.now() }));
+        if (typeof libraryId !== "undefined" && libraryId != null) localStorage.setItem("bullarrCurrentLibraryId", String(libraryId));
     } catch (e) {
         // Quota dépassé/navigation privée: le cache est facultatif.
     }

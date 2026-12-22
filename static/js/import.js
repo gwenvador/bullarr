@@ -1124,6 +1124,18 @@ function openTrackingEditModal(trackingId, seriesId, volumeNumber, filename, typ
     );
 }
 
+
+function _defaultImportLibraryId() {
+    if (!Array.isArray(allLibraries) || allLibraries.length === 0) return null;
+    try {
+        const saved = localStorage.getItem('bullarrCurrentLibraryId');
+        if (saved && allLibraries.some(lib => String(lib.id) === String(saved))) {
+            return String(saved);
+        }
+    } catch (_) {}
+    return String(allLibraries[0].id);
+}
+
 function _populateTrackingEditModal(seriesId, volumeNumber, typeMeta = null) {
     const librarySelect = document.getElementById('tracking-edit-library');
     librarySelect.innerHTML = '<option value="">-- Sélectionner une bibliothèque --</option>' +
@@ -1146,7 +1158,7 @@ function _populateTrackingEditModal(seriesId, volumeNumber, typeMeta = null) {
     if (seriesId != null) {
         const libraryId = Object.keys(librariesSeriesMap).find(
             libId => (librariesSeriesMap[libId] || []).some(s => s.id === seriesId)
-        ) || (allLibraries.length === 1 ? String(allLibraries[0].id) : null);
+        ) || _defaultImportLibraryId();
         if (libraryId) {
             librarySelect.value = libraryId;
             _loadTrackingEditSeries();
@@ -1154,9 +1166,12 @@ function _populateTrackingEditModal(seriesId, volumeNumber, typeMeta = null) {
             syncSeriesComboboxDisplay('tracking-edit-series-search', 'tracking-edit-series');
             _loadTrackingEditVolumes();
         }
-    } else if (allLibraries.length === 1) {
-        librarySelect.value = allLibraries[0].id;
-        _loadTrackingEditSeries();
+    } else {
+        const defLib = _defaultImportLibraryId();
+        if (defLib) {
+            librarySelect.value = defLib;
+            _loadTrackingEditSeries();
+        }
     }
 }
 
@@ -3742,10 +3757,13 @@ function _populateDestinationModal() {
             updateVolumeOverrideVisibility(seriesValue, file.destination.volume_override);
             updateForceReplaceVisibility(seriesValue);
         }, 100);
-    } else if (allLibraries.length === 1) {
-        // Une seule bibliothèque : pas besoin de faire choisir l'utilisateur
-        librarySelect.value = allLibraries[0].id;
-        loadLibrarySeries();
+    } else {
+        // Pré-sélectionne la bibliothèque en cours (ou la première) par défaut.
+        const defLib = _defaultImportLibraryId();
+        if (defLib) {
+            librarySelect.value = defLib;
+            loadLibrarySeries();
+        }
     }
 }
 
