@@ -1666,8 +1666,9 @@ function displaySeries(series) {
         grid.className = 'series-list overview-list';
         grid.innerHTML = series.map(buildOverviewRowHtml).join('');
     } else {
-        grid.className = 'series-grid poster-grid';
+        grid.className = _posterDetailsVisible() ? 'series-grid poster-grid' : 'series-grid poster-grid poster-details-hidden';
         grid.innerHTML = series.map(buildPosterCardHtml).join('');
+        applyPosterDetails();
     }
 
     initClearableSearchInputs(grid);
